@@ -3,52 +3,95 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = 8080;
+const PUBLIC_ROOT = path.resolve(__dirname);
 
-const MIME_TYPES = {
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
-};
+const PUBLIC_ASSETS = new Map([
+  ['/index.html', { file: 'index.html', contentType: 'text/html; charset=utf-8' }],
+  ['/style.css', { file: 'style.css', contentType: 'text/css; charset=utf-8' }],
+  ['/game.js', { file: 'game.js', contentType: 'text/javascript; charset=utf-8' }],
+  ['/audio.js', { file: 'audio.js', contentType: 'text/javascript; charset=utf-8' }]
+]);
+
+function respond(res, method, statusCode, message) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  res.end(method === 'HEAD' ? undefined : message);
+}
 
 const server = http.createServer((req, res) => {
-  console.log(`${req.method} ${req.url}`);
-
-  // Normalize URL path
-  let filePath = req.url === '/' ? '/index.html' : req.url;
-  filePath = path.join(__dirname, filePath);
-
-  // Avoid directory traversal attacks
-  if (!filePath.startsWith(__dirname)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' });
-    res.end('Forbidden');
+  const method = req.method || '';
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.setHeader('Allow', 'GET, HEAD');
+    respond(res, method, 405, 'Method Not Allowed');
     return;
   }
 
-  const ext = path.extname(filePath).toLowerCase();
-  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+  const requestTarget = req.url || '/';
+  const rawPath = requestTarget.split('?', 1)[0];
+  if (!rawPath.startsWith('/') || rawPath.startsWith('//')) {
+    respond(res, method, 400, 'Bad Request');
+    return;
+  }
 
-  fs.readFile(filePath, (err, content) => {
-    if (err) {
-      if (err.code === 'ENOENT') {
-        res.writeHead(404, { 'Content-Type': 'text/plain' });
-        res.end('404 Not Found');
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch (error) {
+    respond(res, method, 400, 'Bad Request');
+    return;
+  }
+
+  if (decodedPath.includes('\\') || decodedPath.includes('\0')) {
+    respond(res, method, 403, 'Forbidden');
+    return;
+  }
+
+  if (decodedPath.split('/').some(segment => segment === '.' || segment === '..')) {
+    respond(res, method, 403, 'Forbidden');
+    return;
+  }
+
+  const assetPath = decodedPath === '/' ? '/index.html' : decodedPath;
+  const filePath = path.resolve(PUBLIC_ROOT, `.${assetPath}`);
+  const relativePath = path.relative(PUBLIC_ROOT, filePath);
+  if (
+    relativePath === '..' ||
+    relativePath.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relativePath)
+  ) {
+    respond(res, method, 403, 'Forbidden');
+    return;
+  }
+
+  const asset = PUBLIC_ASSETS.get(assetPath);
+  if (!asset) {
+    respond(res, method, 404, 'Not Found');
+    return;
+  }
+
+  console.log(`${method} ${assetPath}`);
+  fs.readFile(path.resolve(PUBLIC_ROOT, asset.file), (error, content) => {
+    if (error) {
+      if (error.code === 'ENOENT') {
+        respond(res, method, 404, 'Not Found');
       } else {
-        res.writeHead(500, { 'Content-Type': 'text/plain' });
-        res.end(`500 Internal Server Error: ${err.code}`);
+        console.error(`Failed to read public asset (${error.code || 'unknown error'})`);
+        respond(res, method, 500, 'Internal Server Error');
       }
-    } else {
-      res.writeHead(200, { 'Content-Type': contentType });
-      res.end(content, 'utf-8');
+      return;
     }
+
+    res.writeHead(200, {
+      'Content-Type': asset.contentType,
+      'Content-Length': content.length,
+      'X-Content-Type-Options': 'nosniff'
+    });
+    res.end(method === 'HEAD' ? undefined : content);
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`WingRush Local Server running at http://localhost:${PORT}/`);
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`WingRush Local Server running at http://127.0.0.1:${PORT}/`);
 });
