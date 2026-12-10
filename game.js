@@ -8,12 +8,117 @@
 const V_WIDTH = 450;
 const V_HEIGHT = 800;
 const GROUND_HEIGHT = 90;
+const MAX_HISTORY_RECORDS = 500;
+const CODENAME_PATTERN = /^[A-Z0-9]{2,12}$/;
 
 const STATES = {
   START: 'START',
   PLAYING: 'PLAYING',
   GAMEOVER: 'GAMEOVER'
 };
+
+function readStoredJson(storage, key) {
+  if (!storage) return { found: false, valid: true, value: null };
+
+  try {
+    const raw = storage.getItem(key);
+    if (raw === null) return { found: false, valid: true, value: null };
+    return { found: true, valid: true, value: JSON.parse(raw) };
+  } catch (error) {
+    console.warn(`Unable to read stored ${key} data:`, error);
+    return { found: true, valid: false, value: null };
+  }
+}
+
+function readStoredString(storage, key) {
+  if (!storage) return null;
+
+  try {
+    return storage.getItem(key);
+  } catch (error) {
+    console.warn(`Unable to read stored ${key} data:`, error);
+    return null;
+  }
+}
+
+function isNonNegativeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function normalizePilots(value) {
+  if (!Array.isArray(value)) return { pilots: [], changed: value !== null };
+
+  let changed = false;
+  const names = new Set();
+  const pilots = [];
+
+  value.forEach(pilot => {
+    if (
+      !pilot ||
+      typeof pilot !== 'object' ||
+      Array.isArray(pilot) ||
+      typeof pilot.name !== 'string' ||
+      !CODENAME_PATTERN.test(pilot.name) ||
+      names.has(pilot.name)
+    ) {
+      changed = true;
+      return;
+    }
+
+    const normalized = {
+      name: pilot.name,
+      bestScore: isNonNegativeInteger(pilot.bestScore) ? pilot.bestScore : 0,
+      gamesPlayed: isNonNegativeInteger(pilot.gamesPlayed) ? pilot.gamesPlayed : 0,
+      totalScore: isNonNegativeInteger(pilot.totalScore) ? pilot.totalScore : 0
+    };
+
+    if (
+      normalized.bestScore !== pilot.bestScore ||
+      normalized.gamesPlayed !== pilot.gamesPlayed ||
+      normalized.totalScore !== pilot.totalScore
+    ) {
+      changed = true;
+    }
+
+    names.add(normalized.name);
+    pilots.push(normalized);
+  });
+
+  return { pilots, changed };
+}
+
+function normalizeHistory(value) {
+  if (!Array.isArray(value)) return { history: [], changed: value !== null };
+
+  let changed = false;
+  const history = value.filter(run => {
+    const valid = run &&
+      typeof run === 'object' &&
+      !Array.isArray(run) &&
+      typeof run.pilot === 'string' &&
+      CODENAME_PATTERN.test(run.pilot) &&
+      isNonNegativeInteger(run.score) &&
+      Number.isSafeInteger(run.timestamp) &&
+      run.timestamp > 0;
+    if (!valid) changed = true;
+    return valid;
+  });
+
+  if (history.length > MAX_HISTORY_RECORDS) {
+    history.splice(0, history.length - MAX_HISTORY_RECORDS);
+    changed = true;
+  }
+
+  return { history, changed };
+}
+
+function isQuotaExceededError(error) {
+  return error &&
+    (error.name === 'QuotaExceededError' ||
+      error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      error.code === 22 ||
+      error.code === 1014);
+}
 
 class Particle {
   constructor(x, y, color, speedX, speedY, size, maxLife) {
@@ -486,42 +591,57 @@ class GameEngine {
     this.activePilot = 'ACE';
     this.history = [];
     this.historyFilter = 'GLOBAL';
-
+    let storage = null;
     try {
-      const storedPilots = localStorage.getItem('wingrush_pilots');
-      const storedActive = localStorage.getItem('wingrush_active_pilot');
-      const storedHistory = localStorage.getItem('wingrush_history');
+      storage = window.localStorage;
+    } catch (error) {
+      console.warn("localStorage is unavailable:", error);
+    }
 
-      if (storedPilots) {
-        this.pilots = JSON.parse(storedPilots);
-      }
-      if (storedActive) {
-        this.activePilot = storedActive;
-      }
-      if (storedHistory) {
-        this.history = JSON.parse(storedHistory);
-      }
+    const storedPilots = readStoredJson(storage, 'wingrush_pilots');
+    const storedHistory = readStoredJson(storage, 'wingrush_history');
+    const normalizedPilots = normalizePilots(storedPilots.value);
+    const normalizedHistory = normalizeHistory(storedHistory.value);
+    this.pilots = normalizedPilots.pilots;
+    this.history = normalizedHistory.history;
 
-      // Check migration from old wingrush_best
-      const oldBest = parseInt(localStorage.getItem('wingrush_best')) || 0;
-      if (this.pilots.length === 0) {
-        this.activePilot = 'ACE';
-        this.pilots.push({
-          name: 'ACE',
-          bestScore: oldBest,
-          gamesPlayed: 0,
-          totalScore: 0
-        });
-        localStorage.setItem('wingrush_pilots', JSON.stringify(this.pilots));
-        localStorage.setItem('wingrush_active_pilot', this.activePilot);
-      }
+    let needsSave = (
+      (storedPilots.found && (!storedPilots.valid || !Array.isArray(storedPilots.value))) ||
+      normalizedPilots.changed ||
+      (storedHistory.found && (!storedHistory.valid || !Array.isArray(storedHistory.value))) ||
+      normalizedHistory.changed
+    );
 
-      this.highScore = Math.max(...this.pilots.map(p => p.bestScore), 0);
-    } catch (e) {
-      console.warn("localStorage read/migration failed:", e);
-      this.pilots = [{ name: 'ACE', bestScore: 0, gamesPlayed: 0, totalScore: 0 }];
+    const storedActive = readStoredString(storage, 'wingrush_active_pilot');
+    if (this.pilots.length === 0) {
+      const oldBest = Number(readStoredString(storage, 'wingrush_best'));
+      this.pilots.push({
+        name: 'ACE',
+        bestScore: isNonNegativeInteger(oldBest) ? oldBest : 0,
+        gamesPlayed: 0,
+        totalScore: 0
+      });
       this.activePilot = 'ACE';
-      this.highScore = 0;
+      needsSave = true;
+    } else if (this.pilots.some(pilot => pilot.name === storedActive)) {
+      this.activePilot = storedActive;
+    } else {
+      this.activePilot = this.pilots[0].name;
+      needsSave = true;
+    }
+
+    const pilotsByName = new Map(this.pilots.map(pilot => [pilot.name, pilot]));
+    this.history.forEach(run => {
+      const pilot = pilotsByName.get(run.pilot);
+      if (pilot && run.score > pilot.bestScore) {
+        pilot.bestScore = run.score;
+        needsSave = true;
+      }
+    });
+
+    this.highScore = this.getGlobalBest();
+    if (storage && needsSave) {
+      this.saveData();
     }
     
     // Dynamic difficulty metrics
@@ -685,7 +805,7 @@ class GameEngine {
         if (e.type === 'keydown') {
           if (e.code === 'KeyP') {
             e.preventDefault();
-            this.togglePause();
+            if (!e.repeat) this.togglePause();
             return;
           }
           if (e.code !== 'Space') return;
@@ -728,6 +848,18 @@ class GameEngine {
     this.canvas.addEventListener('touchstart', (e) => {
       handleAction(e);
     }, { passive: false });
+
+    this.gameOverScreen.addEventListener('click', (e) => {
+      if (this.state !== STATES.GAMEOVER || (e.target.closest && e.target.closest('button'))) {
+        return;
+      }
+      if (Date.now() - this.gameOverTime <= 750) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      window.gameAudio.playClick();
+      this.startGame();
+    });
 
     // UI Buttons
     this.playBtn.addEventListener('click', (e) => {
@@ -950,6 +1082,9 @@ class GameEngine {
       score: this.score,
       timestamp: Date.now()
     });
+    if (this.history.length > MAX_HISTORY_RECORDS) {
+      this.history = this.history.slice(-MAX_HISTORY_RECORDS);
+    }
 
     // Update pilot stats
     const active = this.getActivePilotObj();
@@ -1358,21 +1493,45 @@ class GameEngine {
   // --- Pilot Registry & History Helpers ---
 
   saveData() {
+    this.highScore = this.getGlobalBest();
+
     try {
-      localStorage.setItem('wingrush_pilots', JSON.stringify(this.pilots));
-      localStorage.setItem('wingrush_active_pilot', this.activePilot);
-      localStorage.setItem('wingrush_history', JSON.stringify(this.history));
-      const globalBest = this.getGlobalBest();
-      localStorage.setItem('wingrush_best', globalBest);
-      this.highScore = globalBest;
-    } catch (e) {
-      console.warn("Storage write failed", e);
+      const storage = window.localStorage;
+      let historyToSave = this.history;
+      let persistedHistory = this.history;
+      while (true) {
+        try {
+          storage.setItem('wingrush_history', JSON.stringify(historyToSave));
+          persistedHistory = historyToSave;
+          storage.setItem('wingrush_pilots', JSON.stringify(this.pilots));
+          storage.setItem('wingrush_active_pilot', this.activePilot);
+          storage.setItem('wingrush_best', String(this.highScore));
+
+          if (persistedHistory.length < this.history.length) {
+            this.history = persistedHistory;
+            console.warn(`Flight history was reduced to ${persistedHistory.length} records to fit browser storage.`);
+          }
+          return true;
+        } catch (error) {
+          if (!isQuotaExceededError(error) || historyToSave.length === 0) {
+            if (persistedHistory.length < this.history.length) {
+              this.history = persistedHistory;
+            }
+            throw error;
+          }
+
+          const keepCount = Math.floor(historyToSave.length / 2);
+          historyToSave = keepCount === 0 ? [] : historyToSave.slice(-keepCount);
+        }
+      }
+    } catch (error) {
+      console.warn("Storage write failed; game data remains available for this session:", error);
+      return false;
     }
   }
 
   getGlobalBest() {
-    if (this.pilots.length === 0) return 0;
-    return Math.max(...this.pilots.map(p => p.bestScore), 0);
+    return this.pilots.reduce((best, pilot) => Math.max(best, pilot.bestScore), 0);
   }
 
   getActivePilotObj() {
@@ -1532,12 +1691,12 @@ class GameEngine {
 
     const sorted = [...filtered].sort((a, b) => b.timestamp - a.timestamp);
 
-    const totalRuns = sorted.length;
-    let avgScore = 0.0;
-    if (totalRuns > 0) {
-      const sum = sorted.reduce((acc, curr) => acc + curr.score, 0);
-      avgScore = (sum / totalRuns).toFixed(1);
-    }
+    const statsPilots = this.historyFilter === 'PERSONAL'
+      ? [this.getActivePilotObj()].filter(Boolean)
+      : this.pilots;
+    const totalRuns = statsPilots.reduce((sum, pilot) => sum + pilot.gamesPlayed, 0);
+    const totalScore = statsPilots.reduce((sum, pilot) => sum + pilot.totalScore, 0);
+    const avgScore = totalRuns > 0 ? (totalScore / totalRuns).toFixed(1) : '0.0';
 
     this.summaryTotalRuns.innerText = totalRuns;
     this.summaryAvgScore.innerText = avgScore;
@@ -1550,7 +1709,8 @@ class GameEngine {
       return;
     }
 
-    const maxGlobalScore = this.history.length > 0 ? Math.max(...this.history.map(h => h.score)) : 0;
+    const maxGlobalScore = this.getGlobalBest();
+    const pilotBestScores = new Map(this.pilots.map(pilot => [pilot.name, pilot.bestScore]));
 
     sorted.forEach(run => {
       const isGlobalRecord = run.score > 0 && run.score === maxGlobalScore;
@@ -1588,16 +1748,12 @@ class GameEngine {
           medal.title = "Global Record";
           medal.innerText = "🏆";
           right.appendChild(medal);
-        } else {
-          const pilotRuns = this.history.filter(h => h.pilot === run.pilot);
-          const pilotBest = pilotRuns.length > 0 ? Math.max(...pilotRuns.map(h => h.score)) : 0;
-          if (run.score === pilotBest) {
-            const medal = document.createElement('span');
-            medal.className = 'history-medal';
-            medal.title = "Personal Best";
-            medal.innerText = "⭐";
-            right.appendChild(medal);
-          }
+        } else if (run.score === pilotBestScores.get(run.pilot)) {
+          const medal = document.createElement('span');
+          medal.className = 'history-medal';
+          medal.title = "Personal Best";
+          medal.innerText = "⭐";
+          right.appendChild(medal);
         }
       }
 

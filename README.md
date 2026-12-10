@@ -26,3 +26,15 @@ other devices on the network.
 - Query strings are ignored when resolving an asset path.
 - Only `GET` and `HEAD` requests are accepted. Error responses do not disclose
   filesystem paths or internal error details.
+
+## Game reliability
+
+- Game-over retries work from the overlay by mouse or touch; `SPACE` remains a
+  keyboard retry. The `P` pause key ignores repeated keydown events while held.
+- Pilot and flight-history data are validated on load. Invalid entries are
+  discarded or repaired individually so other valid records can be retained.
+- Flight logs keep the newest 500 records. Pilot totals and best scores are
+  stored separately, so trimming older logs does not lower a pilot's record.
+- If browser storage is full, the game attempts to retain fewer recent logs.
+  If storage remains unavailable, gameplay continues for the current session
+  and the issue is reported in the browser console.
