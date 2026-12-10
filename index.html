@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WingRush - Classic Arcade Flap Game</title>
   <meta name="description"
     content="Embark on an exhilarating flying adventure in WingRush. Dodge obstacles, chase high scores, and enjoy smooth, modern arcade action right in your browser!">
@@ -22,7 +22,10 @@
     <div class="retro-scanlines"></div>
 
     <!-- Gameplay Canvas -->
-    <canvas id="game-canvas"></canvas>
+    <canvas id="game-canvas" tabindex="0" role="img"
+      aria-label="WingRush gameplay. Press Space, click, or tap to flap. Press P to pause.">
+      Your browser does not support canvas. Use Space, click, or tap to flap and press P to pause.
+    </canvas>
 
     <!-- HUD Overlay (Visible during play) -->
     <div id="hud" class="overlay hidden">
@@ -33,7 +36,7 @@
         </div>
         <div id="hud-score-container">
           <span class="hud-label">SCORE</span>
-          <span id="hud-score" class="hud-value">0</span>
+          <span id="hud-score" class="hud-value" aria-live="polite" aria-atomic="true">0</span>
         </div>
         <div id="hud-best-container">
           <span class="hud-label">BEST</span>
@@ -41,13 +44,13 @@
         </div>
       </div>
       <div class="hud-controls-group">
-        <button id="pause-btn" class="hud-icon-btn" aria-label="Pause Game">
+        <button id="pause-btn" class="hud-icon-btn" aria-label="Pause Game" aria-pressed="false">
           <!-- Pause Icon -->
           <svg viewBox="0 0 24 24" width="24" height="24">
             <path fill="currentColor" d="M14,19H18V5H14M6,19H10V5H6V19Z" />
           </svg>
         </button>
-        <button id="mute-btn" class="hud-icon-btn" aria-label="Toggle Audio">
+        <button id="mute-btn" class="hud-icon-btn" aria-label="Toggle game audio" aria-pressed="false">
           <!-- Sound On Icon -->
           <svg id="sound-on-icon" viewBox="0 0 24 24" width="24" height="24">
             <path fill="currentColor"
@@ -116,9 +119,9 @@
     </div>
 
     <!-- Pause Screen Overlay -->
-    <div id="pause-screen" class="overlay hidden">
+    <div id="pause-screen" class="overlay hidden" role="dialog" aria-labelledby="pause-title">
       <div class="menu-content glass-panel bounce-in">
-        <h2 class="game-over-title">PAUSED</h2>
+        <h2 id="pause-title" class="game-over-title">PAUSED</h2>
         <p class="game-tagline">Press <kbd>P</kbd> or tap Resume to fly</p>
 
         <button id="resume-btn" class="action-btn">
@@ -131,14 +134,14 @@
     </div>
 
     <!-- Settings Screen Overlay -->
-    <div id="settings-screen" class="overlay hidden">
+    <div id="settings-screen" class="overlay hidden" role="dialog" aria-labelledby="settings-title">
       <div class="menu-content glass-panel bounce-in">
-        <h2 class="game-over-title">SETTINGS</h2>
+        <h2 id="settings-title" class="game-over-title">SETTINGS</h2>
 
         <div class="settings-options">
           <div class="settings-row">
             <span class="settings-label">AUDIO SOUNDS</span>
-            <button id="settings-sound-btn" class="settings-toggle-btn">ON</button>
+            <button id="settings-sound-btn" class="settings-toggle-btn" aria-label="Game audio" aria-pressed="true">ON</button>
           </div>
         </div>
 
@@ -157,9 +160,9 @@
     </div>
 
     <!-- Game Over Screen Overlay -->
-    <div id="game-over-screen" class="overlay hidden">
+    <div id="game-over-screen" class="overlay hidden" role="dialog" aria-labelledby="game-over-title">
       <div class="menu-content glass-panel bounce-in">
-        <h2 class="game-over-title">GAME OVER</h2>
+        <h2 id="game-over-title" class="game-over-title">GAME OVER</h2>
 
         <div class="score-card">
           <div class="score-row">
@@ -205,11 +208,12 @@
     </div>
 
     <!-- Pilot Registry Screen Overlay -->
-    <div id="pilot-screen" class="overlay hidden">
+    <div id="pilot-screen" class="overlay hidden" role="dialog" aria-labelledby="pilot-title">
       <div class="menu-content glass-panel bounce-in">
-        <h2 class="game-over-title">PILOT REGISTRY</h2>
+        <h2 id="pilot-title" class="game-over-title">PILOT REGISTRY</h2>
         
         <form id="pilot-registration-form" class="pilot-form" onsubmit="event.preventDefault();">
+          <label class="visually-hidden" for="pilot-name-input">Pilot codename (2 to 12 letters or numbers)</label>
           <input type="text" id="pilot-name-input" placeholder="ENTER CODENAME" maxlength="12" required autocomplete="off">
           <button type="submit" class="action-btn register-btn">REGISTER</button>
         </form>
@@ -234,9 +238,9 @@
     </div>
 
     <!-- Flight Logs Screen Overlay -->
-    <div id="history-screen" class="overlay hidden">
+    <div id="history-screen" class="overlay hidden" role="dialog" aria-labelledby="history-title">
       <div class="menu-content glass-panel bounce-in">
-        <h2 class="game-over-title">FLIGHT LOGS</h2>
+        <h2 id="history-title" class="game-over-title">FLIGHT LOGS</h2>
         
         <div class="filter-buttons">
           <button id="filter-all-btn" class="filter-btn active">GLOBAL</button>

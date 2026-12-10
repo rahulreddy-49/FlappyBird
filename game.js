@@ -585,6 +585,7 @@ class GameEngine {
     this.state = STATES.START;
     this.score = 0;
     this.isPaused = false;
+    this.pilotReturnTarget = null;
     
     // Load Pilots, Active Pilot, and Game History
     this.pilots = [];
@@ -803,12 +804,16 @@ class GameEngine {
     const handleAction = (e) => {
       if (e) {
         if (e.type === 'keydown') {
+          if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) {
+            return;
+          }
           if (e.code === 'KeyP') {
             e.preventDefault();
             if (!e.repeat) this.togglePause();
             return;
           }
           if (e.code !== 'Space') return;
+          if (e.target.closest && e.target.closest('button')) return;
         }
         e.preventDefault();
       }
@@ -980,9 +985,14 @@ class GameEngine {
     
     if (this.isPaused) {
       this.pauseScreen.classList.remove('hidden');
+      this.resumeBtn.focus();
+      this.pauseBtn.setAttribute('aria-label', 'Resume Game');
     } else {
       this.pauseScreen.classList.add('hidden');
+      this.pauseBtn.focus();
+      this.pauseBtn.setAttribute('aria-label', 'Pause Game');
     }
+    this.pauseBtn.setAttribute('aria-pressed', String(this.isPaused));
     window.gameAudio.playClick();
   }
 
@@ -990,11 +1000,13 @@ class GameEngine {
     if (this.state !== STATES.START) return;
     this.updateSettingsToggle();
     this.settingsScreen.classList.remove('hidden');
+    this.settingsSoundBtn.focus();
     window.gameAudio.playClick();
   }
 
   closeSettings() {
     this.settingsScreen.classList.add('hidden');
+    this.startSettingsBtn.focus();
     window.gameAudio.playClick();
   }
 
@@ -1011,6 +1023,8 @@ class GameEngine {
       this.soundOnIcon.classList.remove('hidden');
       this.soundOffIcon.classList.add('hidden');
     }
+    this.muteBtn.setAttribute('aria-pressed', String(isMuted));
+    this.updateSettingsToggle();
     window.gameAudio.playClick();
   }
 
@@ -1023,6 +1037,7 @@ class GameEngine {
       this.settingsSoundBtn.innerText = "ON";
       this.settingsSoundBtn.classList.remove('off');
     }
+    this.settingsSoundBtn.setAttribute('aria-pressed', String(!isMuted));
   }
 
   updateLeaderboard() {
@@ -1069,6 +1084,7 @@ class GameEngine {
     this.gameOverScreen.classList.add('hidden');
     this.pauseScreen.classList.add('hidden');
     this.hud.classList.remove('hidden');
+    this.canvas.focus();
   }
 
   triggerGameOver() {
@@ -1163,6 +1179,7 @@ class GameEngine {
     // Show Overlay
     this.hud.classList.add('hidden');
     this.gameOverScreen.classList.remove('hidden');
+    this.restartBtn.focus();
   }
 
   spawnObstacle() {
@@ -1539,13 +1556,18 @@ class GameEngine {
   }
 
   openPilotRegistry() {
+    this.pilotReturnTarget = document.activeElement;
     this.renderPilotsList();
     this.pilotScreen.classList.remove('hidden');
+    this.pilotInput.focus();
     window.gameAudio.playClick();
   }
 
   closePilotRegistry() {
     this.pilotScreen.classList.add('hidden');
+    if (this.pilotReturnTarget && this.pilotReturnTarget.isConnected) {
+      this.pilotReturnTarget.focus();
+    }
     window.gameAudio.playClick();
   }
 
@@ -1607,7 +1629,13 @@ class GameEngine {
       
       const row = document.createElement('div');
       row.className = `pilot-row ${isActive ? 'active' : ''}`;
-      row.addEventListener('click', () => this.selectPilot(pilot.name));
+
+      const selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'pilot-select-btn';
+      selectBtn.setAttribute('aria-label', `Select pilot ${pilot.name}, best score ${pilot.bestScore}`);
+      selectBtn.setAttribute('aria-pressed', String(isActive));
+      selectBtn.addEventListener('click', () => this.selectPilot(pilot.name));
 
       const left = document.createElement('div');
       left.className = 'pilot-row-left';
@@ -1630,9 +1658,13 @@ class GameEngine {
       scoreSpan.innerText = `BEST: ${pilot.bestScore}`;
 
       right.appendChild(scoreSpan);
+      selectBtn.appendChild(left);
+      selectBtn.appendChild(right);
+      row.appendChild(selectBtn);
 
       if (this.pilots.length > 1) {
         const delBtn = document.createElement('button');
+        delBtn.type = 'button';
         delBtn.className = 'pilot-delete-btn';
         delBtn.ariaLabel = `Delete Pilot ${pilot.name}`;
         delBtn.innerHTML = `
@@ -1641,11 +1673,9 @@ class GameEngine {
           </svg>
         `;
         delBtn.addEventListener('click', (e) => this.deletePilot(pilot.name, e));
-        right.appendChild(delBtn);
+        row.appendChild(delBtn);
       }
 
-      row.appendChild(left);
-      row.appendChild(right);
       this.pilotList.appendChild(row);
     });
   }
@@ -1658,6 +1688,7 @@ class GameEngine {
     
     this.pilotScreen.classList.add('hidden');
     this.historyScreen.classList.remove('hidden');
+    this.filterAllBtn.focus();
     window.gameAudio.playClick();
   }
 
@@ -1665,6 +1696,7 @@ class GameEngine {
     this.historyScreen.classList.add('hidden');
     this.pilotScreen.classList.remove('hidden');
     this.renderPilotsList();
+    this.viewLogsBtn.focus();
     window.gameAudio.playClick();
   }
 

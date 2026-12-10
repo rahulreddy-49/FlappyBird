@@ -38,3 +38,16 @@ other devices on the network.
 - If browser storage is full, the game attempts to retain fewer recent logs.
   If storage remains unavailable, gameplay continues for the current session
   and the issue is reported in the browser console.
+
+## Responsive design and accessibility
+
+- The game canvas keeps its original 9:16 aspect ratio and scales to fit the
+  available viewport in portrait and landscape layouts. Overlays can scroll on
+  short screens, and the HUD and touch controls compact for narrow screens.
+- Browser zoom remains available. Touch input is limited to the gameplay canvas
+  so the page does not intercept game gestures unnecessarily.
+- The canvas has an accessible description and fallback text; icon controls
+  have accessible names, the pilot field has a label, and pilot selection works
+  with keyboard controls.
+- Interactive elements show a visible keyboard focus indicator. Decorative
+  motion is reduced when the operating system requests reduced motion.
