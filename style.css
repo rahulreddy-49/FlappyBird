@@ -14,7 +14,7 @@ body {
   background: #030008;
   color: #ffffff;
   font-family: 'Outfit', sans-serif;
-  height: 100vh;
+  height: var(--app-height, 100vh);
   width: 100%;
   display: flex;
   justify-content: center;
@@ -22,15 +22,17 @@ body {
   overflow: hidden;
   position: fixed; /* Prevents bounce scroll on iOS */
   inset: 0;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
 /* Main Container: maintains a mobile aspect ratio, centered on desktop, fullscreen on mobile */
 #game-container {
   position: relative;
-  width: min(100%, 56.25vh, 480px);
+  width: min(100%, 56.25vh, var(--game-max-width, 480px));
   height: auto;
   max-width: 480px;
-  max-height: 100vh;
+  max-height: var(--app-height, 100vh);
   aspect-ratio: 9 / 16;
   flex: 0 0 auto;
   background: radial-gradient(circle at center, #1b0a2a 0%, #080311 100%);
@@ -51,14 +53,25 @@ body {
   }
 }
 
-@supports (height: 100dvh) {
+@supports (height: 100svh) {
   body {
-    height: 100dvh;
+    height: var(--app-height, 100svh);
   }
 
   #game-container {
-    width: min(100%, 56.25dvh, 480px);
-    max-height: 100dvh;
+    width: min(100%, 56.25svh, var(--game-max-width, 480px));
+    max-height: var(--app-height, 100svh);
+  }
+}
+
+@supports (height: 100dvh) {
+  body {
+    height: var(--app-height, 100dvh);
+  }
+
+  #game-container {
+    width: min(100%, 56.25dvh, var(--game-max-width, 480px));
+    max-height: var(--app-height, 100dvh);
   }
 }
 
@@ -743,6 +756,12 @@ body {
   text-align: center;
   outline: none;
   transition: all 0.25s ease;
+}
+
+@media (max-width: 480px) {
+  .pilot-form input {
+    font-size: 16px;
+  }
 }
 
 .pilot-form input:focus {

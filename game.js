@@ -8,6 +8,7 @@
 const V_WIDTH = 450;
 const V_HEIGHT = 800;
 const GROUND_HEIGHT = 90;
+const MAX_CANVAS_DPR = 2;
 const MAX_HISTORY_RECORDS = 500;
 const CODENAME_PATTERN = /^[A-Z0-9]{2,12}$/;
 
@@ -677,7 +678,13 @@ class GameEngine {
     this.lastTime = 0;
     
     // Layout and sizing setup
-    this.setupCanvas();
+    this.handleViewportChange = this.handleViewportChange.bind(this);
+    window.addEventListener('resize', this.handleViewportChange, { passive: true });
+    window.addEventListener('orientationchange', this.handleViewportChange, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', this.handleViewportChange, { passive: true });
+    }
+    this.handleViewportChange();
     this.initBackground();
     this.initEventListeners();
     this.updateLeaderboard();
@@ -687,8 +694,34 @@ class GameEngine {
   }
 
   setupCanvas() {
-    this.canvas.width = V_WIDTH;
-    this.canvas.height = V_HEIGHT;
+    const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 1), MAX_CANVAS_DPR);
+    const width = Math.round(V_WIDTH * pixelRatio);
+    const height = Math.round(V_HEIGHT * pixelRatio);
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+    }
+    this.ctx.setTransform(this.canvas.width / V_WIDTH, 0, 0, this.canvas.height / V_HEIGHT, 0, 0);
+  }
+
+  handleViewportChange() {
+    const viewport = window.visualViewport;
+    const width = viewport ? viewport.width : window.innerWidth;
+    const height = viewport ? viewport.height : window.innerHeight;
+    const bodyStyle = window.getComputedStyle(document.body);
+    const safeWidth = Math.max(0, width - parseFloat(bodyStyle.paddingLeft) - parseFloat(bodyStyle.paddingRight));
+    const safeHeight = Math.max(0, height - parseFloat(bodyStyle.paddingTop) - parseFloat(bodyStyle.paddingBottom));
+    const rootStyle = document.documentElement.style;
+    const appHeight = `${height}px`;
+    const gameMaxWidth = `${Math.min(480, safeWidth, safeHeight * V_WIDTH / V_HEIGHT)}px`;
+
+    if (rootStyle.getPropertyValue('--app-height') !== appHeight) {
+      rootStyle.setProperty('--app-height', appHeight);
+    }
+    if (rootStyle.getPropertyValue('--game-max-width') !== gameMaxWidth) {
+      rootStyle.setProperty('--game-max-width', gameMaxWidth);
+    }
+    this.setupCanvas();
   }
 
   initBackground() {
@@ -844,15 +877,23 @@ class GameEngine {
 
     window.addEventListener('keydown', handleAction);
     
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0) { // Left click only
-        handleAction(e);
-      }
-    });
+    if (window.PointerEvent) {
+      this.canvas.addEventListener('pointerdown', (e) => {
+        if (e.isPrimary && e.button === 0) {
+          handleAction(e);
+        }
+      }, { passive: false });
+    } else {
+      this.canvas.addEventListener('mousedown', (e) => {
+        if (e.button === 0) {
+          handleAction(e);
+        }
+      });
 
-    this.canvas.addEventListener('touchstart', (e) => {
-      handleAction(e);
-    }, { passive: false });
+      this.canvas.addEventListener('touchstart', (e) => {
+        handleAction(e);
+      }, { passive: false });
+    }
 
     this.gameOverScreen.addEventListener('click', (e) => {
       if (this.state !== STATES.GAMEOVER || (e.target.closest && e.target.closest('button'))) {
@@ -989,7 +1030,7 @@ class GameEngine {
       this.pauseBtn.setAttribute('aria-label', 'Resume Game');
     } else {
       this.pauseScreen.classList.add('hidden');
-      this.pauseBtn.focus();
+      this.canvas.focus();
       this.pauseBtn.setAttribute('aria-label', 'Pause Game');
     }
     this.pauseBtn.setAttribute('aria-pressed', String(this.isPaused));
