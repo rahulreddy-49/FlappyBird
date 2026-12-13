@@ -9,7 +9,24 @@ const PUBLIC_ASSETS = new Map([
   ['/index.html', { file: 'index.html', contentType: 'text/html; charset=utf-8' }],
   ['/style.css', { file: 'style.css', contentType: 'text/css; charset=utf-8' }],
   ['/game.js', { file: 'game.js', contentType: 'text/javascript; charset=utf-8' }],
-  ['/audio.js', { file: 'audio.js', contentType: 'text/javascript; charset=utf-8' }]
+  ['/audio.js', { file: 'audio.js', contentType: 'text/javascript; charset=utf-8' }],
+  ['/assets/wingrush_kingfisher_spritesheet.png', {
+    file: 'assets/wingrush_kingfisher_spritesheet.png',
+    contentType: 'image/png'
+  }],
+  ['/assets/coastal/sky-landscape.webp', { file: 'assets/coastal/sky-landscape.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/sky-portrait.webp', { file: 'assets/coastal/sky-portrait.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/clouds.webp', { file: 'assets/coastal/clouds.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/cliffs-landscape.webp', { file: 'assets/coastal/cliffs-landscape.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/cliffs-portrait.webp', { file: 'assets/coastal/cliffs-portrait.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/lighthouse.webp', { file: 'assets/coastal/lighthouse.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/ocean-base.webp', { file: 'assets/coastal/ocean-base.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/ocean-waves.webp', { file: 'assets/coastal/ocean-waves.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/rocks-landscape.webp', { file: 'assets/coastal/rocks-landscape.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/rocks-portrait.webp', { file: 'assets/coastal/rocks-portrait.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/vegetation.webp', { file: 'assets/coastal/vegetation.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/pillar-stone-surface.webp', { file: 'assets/coastal/pillar-stone-surface.webp', contentType: 'image/webp' }],
+  ['/assets/coastal/pillar-caps.webp', { file: 'assets/coastal/pillar-caps.webp', contentType: 'image/webp' }]
 ]);
 
 function respond(res, method, statusCode, message) {

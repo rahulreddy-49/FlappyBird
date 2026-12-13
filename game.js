@@ -5,12 +5,105 @@
  */
 
 // --- Constants & Config ---
-const V_WIDTH = 450;
+const BASE_WORLD_WIDTH = 450;
+let V_WIDTH = BASE_WORLD_WIDTH;
 const V_HEIGHT = 800;
 const GROUND_HEIGHT = 90;
 const MAX_CANVAS_DPR = 2;
 const MAX_HISTORY_RECORDS = 500;
 const CODENAME_PATTERN = /^[A-Z0-9]{2,12}$/;
+const KINGFISHER_FRAME_WIDTH = 384;
+const KINGFISHER_FRAME_HEIGHT = 384;
+const KINGFISHER_FRAME_COLUMNS = 4;
+const KINGFISHER_FRAME_COUNT = 8;
+const KINGFISHER_FRAME_DURATION_MS = 120;
+const GAME_FRAME_DURATION_MS = 1000 / 60;
+const COASTAL_ASSET_DEFINITIONS = {
+  skyLandscape: { path: '/assets/coastal/sky-landscape.webp', width: 2560, height: 1024, orientation: 'landscape' },
+  skyPortrait: { path: '/assets/coastal/sky-portrait.webp', width: 1024, height: 1365, orientation: 'portrait' },
+  clouds: { path: '/assets/coastal/clouds.webp', width: 2560, height: 1024 },
+  cliffsLandscape: { path: '/assets/coastal/cliffs-landscape.webp', width: 2560, height: 1024, orientation: 'landscape' },
+  cliffsPortrait: { path: '/assets/coastal/cliffs-portrait.webp', width: 1024, height: 1365, orientation: 'portrait' },
+  lighthouse: { path: '/assets/coastal/lighthouse.webp', width: 512, height: 768 },
+  oceanBase: { path: '/assets/coastal/ocean-base.webp', width: 2560, height: 640 },
+  oceanWaves: { path: '/assets/coastal/ocean-waves.webp', width: 2560, height: 640 },
+  rocksLandscape: { path: '/assets/coastal/rocks-landscape.webp', width: 2560, height: 512, orientation: 'landscape' },
+  rocksPortrait: { path: '/assets/coastal/rocks-portrait.webp', width: 1024, height: 683, orientation: 'portrait' },
+  vegetation: { path: '/assets/coastal/vegetation.webp', width: 2048, height: 512 },
+  pillarSurface: { path: '/assets/coastal/pillar-stone-surface.webp', width: 512, height: 1024 },
+  pillarCaps: { path: '/assets/coastal/pillar-caps.webp', width: 1024, height: 288 }
+};
+
+const kingfisherSprite = {
+  image: null,
+  state: 'idle'
+};
+
+function loadKingfisherSprite() {
+  if (kingfisherSprite.state !== 'idle') return;
+
+  kingfisherSprite.state = 'loading';
+  const image = new Image();
+  kingfisherSprite.image = image;
+  image.onload = () => {
+    if (
+      image.naturalWidth !== KINGFISHER_FRAME_WIDTH * KINGFISHER_FRAME_COLUMNS ||
+      image.naturalHeight !== KINGFISHER_FRAME_HEIGHT * 2
+    ) {
+      kingfisherSprite.state = 'failed';
+      console.warn('Kingfisher sprite has unexpected dimensions; using procedural bird rendering.');
+      return;
+    }
+
+    kingfisherSprite.state = 'ready';
+  };
+  image.onerror = () => {
+    kingfisherSprite.state = 'failed';
+    console.warn('Kingfisher sprite failed to load; using procedural bird rendering.');
+  };
+  image.src = '/assets/wingrush_kingfisher_spritesheet.png';
+}
+
+function createCoastalImageRegistry() {
+  return Object.entries(COASTAL_ASSET_DEFINITIONS).reduce((registry, [key, definition]) => {
+    registry[key] = { ...definition, image: null, state: 'idle' };
+    return registry;
+  }, {});
+}
+
+function loadCoastalImage(asset) {
+  if (!asset || asset.state !== 'idle') return;
+
+  asset.state = 'loading';
+  const image = new Image();
+  asset.image = image;
+  image.decoding = 'async';
+  image.onload = () => {
+    if (asset.image !== image) return;
+    if (image.naturalWidth !== asset.width || image.naturalHeight !== asset.height) {
+      asset.state = 'failed';
+      console.warn(`Coastal asset has unexpected dimensions; using procedural fallback.`);
+      return;
+    }
+
+    asset.state = 'ready';
+  };
+  image.onerror = () => {
+    if (asset.image !== image) return;
+    asset.state = 'failed';
+    console.warn('Coastal asset failed to load; using procedural fallback.');
+  };
+  image.src = asset.path;
+}
+
+function releaseCoastalImage(asset) {
+  if (!asset || !asset.image) return;
+
+  asset.image.onload = null;
+  asset.image.onerror = null;
+  asset.image = null;
+  asset.state = 'idle';
+}
 
 const STATES = {
   START: 'START',
@@ -122,7 +215,7 @@ function isQuotaExceededError(error) {
 }
 
 class Particle {
-  constructor(x, y, color, speedX, speedY, size, maxLife) {
+  constructor(x, y, color, speedX, speedY, size, maxLife, shape = 'circle') {
     this.x = x;
     this.y = y;
     this.color = color;
@@ -132,6 +225,7 @@ class Particle {
     this.maxLife = maxLife;
     this.life = maxLife;
     this.alpha = 1;
+    this.shape = shape;
   }
 
   update(dt) {
@@ -144,43 +238,79 @@ class Particle {
   draw(ctx) {
     ctx.save();
     ctx.globalAlpha = this.alpha;
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = this.shape === 'feather' ? 0 : 3;
     ctx.shadowColor = this.color;
     ctx.fillStyle = this.color;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-    ctx.fill();
+    if (this.shape === 'feather') {
+      ctx.translate(this.x, this.y);
+      ctx.rotate(Math.atan2(this.vy, this.vx) + Math.PI / 2);
+      ctx.strokeStyle = this.color;
+      ctx.lineWidth = Math.max(1, this.size * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(0, -this.size * 2);
+      ctx.quadraticCurveTo(this.size, 0, 0, this.size * 2);
+      ctx.quadraticCurveTo(-this.size * 0.45, 0, 0, -this.size * 2);
+      ctx.moveTo(0, -this.size);
+      ctx.lineTo(this.size * 0.6, -this.size * 0.2);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-this.size * 0.55, this.size * 0.65);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 }
 
 class ParallaxLayer {
-  constructor(speed, drawFn) {
+  constructor(speed, image, assetKey, width, height, y = 0) {
     this.speed = speed;
     this.x = 0;
-    this.drawFn = drawFn;
+    this.fallbackImage = image;
+    this.assetKey = assetKey;
+    this.width = width;
+    this.height = height;
+    this.y = y;
+    this.originX = 0;
   }
 
   update(dt, gameSpeed) {
     this.x -= this.speed * gameSpeed * dt;
-    if (this.x <= -V_WIDTH) {
-      this.x += V_WIDTH;
-    }
+    this.x = ((this.x % this.width) + this.width) % this.width;
   }
 
-  draw(ctx) {
-    ctx.save();
-    ctx.translate(this.x, 0);
-    this.drawFn(ctx, 0);
-    ctx.translate(V_WIDTH, 0);
-    this.drawFn(ctx, V_WIDTH);
-    ctx.restore();
+  setWidth(width) {
+    if (this.width > 0) this.x = this.x / this.width * width;
+    this.width = width;
+  }
+
+  setOrigin(originX) {
+    this.originX = originX;
+  }
+
+  draw(ctx, image = this.fallbackImage) {
+    if (!image) return;
+    const startX = this.originX + this.x - this.width;
+    let tileIndex = Math.floor((startX - this.originX) / this.width);
+    for (let x = startX; x < V_WIDTH; x += this.width, tileIndex++) {
+      ctx.save();
+      if (Math.abs(tileIndex % 2) === 1) {
+        ctx.translate(x + this.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(image, 0, this.y, this.width, this.height);
+      } else {
+        ctx.drawImage(image, x, this.y, this.width, this.height);
+      }
+      ctx.restore();
+    }
   }
 }
 
 class Bird {
   constructor() {
-    this.x = 120;
+    this.x = V_WIDTH * 120 / BASE_WORLD_WIDTH;
     this.y = V_HEIGHT / 2 - 50;
     this.radius = 18;
     this.velocity = 0;
@@ -198,6 +328,8 @@ class Bird {
     // Thruster state
     this.thrustActive = 0; // frame count
     this.glowTimer = 0;
+    this.spriteFrame = 0;
+    this.spriteFrameElapsed = 0;
   }
 
   flap() {
@@ -236,6 +368,12 @@ class Bird {
     if (Math.abs(this.wingAngle) > 0.55) {
       this.wingDirection *= -1;
     }
+
+    this.spriteFrameElapsed += dt * GAME_FRAME_DURATION_MS;
+    while (this.spriteFrameElapsed >= KINGFISHER_FRAME_DURATION_MS) {
+      this.spriteFrameElapsed -= KINGFISHER_FRAME_DURATION_MS;
+      this.spriteFrame = (this.spriteFrame + 1) % KINGFISHER_FRAME_COUNT;
+    }
   }
 
   draw(ctx) {
@@ -243,251 +381,365 @@ class Bird {
     ctx.translate(this.x, this.y);
     ctx.rotate(this.rotation);
 
-    // Dynamic glowing thrusters
+    if (kingfisherSprite.state === 'ready') {
+      const sourceX = (this.spriteFrame % KINGFISHER_FRAME_COLUMNS) * KINGFISHER_FRAME_WIDTH;
+      const sourceY = Math.floor(this.spriteFrame / KINGFISHER_FRAME_COLUMNS) * KINGFISHER_FRAME_HEIGHT;
+      ctx.drawImage(
+        kingfisherSprite.image,
+        sourceX,
+        sourceY,
+        KINGFISHER_FRAME_WIDTH,
+        KINGFISHER_FRAME_HEIGHT,
+        -45,
+        -45,
+        90,
+        90
+      );
+      ctx.restore();
+      return;
+    }
+
+    // Procedural kingfisher fallback when the atlas is unavailable.
     const isThrusting = this.thrustActive > 0;
-    const thrusterLen = isThrusting ? 35 + Math.sin(this.glowTimer * 2) * 8 : 12 + Math.sin(this.glowTimer) * 4;
-    const flameColor = isThrusting ? '#00f0ff' : '#ff7300';
-    const flameAccent = isThrusting ? '#ff2a5f' : '#ff2200';
-
-    ctx.shadowBlur = isThrusting ? 20 : 10;
-    ctx.shadowColor = flameColor;
-
-    // Draw Upper & Lower Thruster Nozzles & Flames (cyber jet tail)
-    const nozzleOffsets = [-6, 6];
-    nozzleOffsets.forEach(offsetY => {
-      // Flame
-      const flameGrad = ctx.createLinearGradient(-35, offsetY, -12, offsetY);
-      flameGrad.addColorStop(0, 'rgba(255, 42, 95, 0)');
-      flameGrad.addColorStop(0.5, flameAccent);
-      flameGrad.addColorStop(1, flameColor);
-      ctx.fillStyle = flameGrad;
-      
-      ctx.beginPath();
-      ctx.moveTo(-12, offsetY - 3);
-      ctx.lineTo(-12 - thrusterLen, offsetY);
-      ctx.lineTo(-12, offsetY + 3);
-      ctx.closePath();
-      ctx.fill();
-
-      // Nozzle structure
-      ctx.fillStyle = '#221936';
-      ctx.strokeStyle = '#7b7890';
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(-14, offsetY - 4, 4, 8);
-      ctx.strokeRect(-14, offsetY - 4, 4, 8);
-    });
-
-    // Sleek Cyber Jet Fuselage (Cyan-Blue gradient body)
-    ctx.shadowBlur = 15;
-    ctx.shadowColor = '#00f0ff';
-    const bodyGrad = ctx.createLinearGradient(-15, -12, 18, 12);
-    bodyGrad.addColorStop(0, '#00f0ff');
-    bodyGrad.addColorStop(0.4, '#0088ff');
-    bodyGrad.addColorStop(1, '#0e0b30');
-    ctx.fillStyle = bodyGrad;
-
-    // Draw aerodynamic fighter shell
-    ctx.beginPath();
-    ctx.moveTo(-16, -10);
-    ctx.lineTo(16, -2);
-    ctx.lineTo(24, 0); // Pointy visor nose
-    ctx.lineTo(16, 2);
-    ctx.lineTo(-16, 10);
-    ctx.quadraticCurveTo(-22, 0, -16, -10);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Secondary plating highlight (Metallic wing joints)
-    ctx.fillStyle = '#110c26';
-    ctx.beginPath();
-    ctx.arc(-2, 0, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Glowing Visor / Windshield (Front Cockpit)
-    ctx.shadowColor = '#ff2a5f';
-    const visorGrad = ctx.createLinearGradient(4, -5, 16, 0);
-    visorGrad.addColorStop(0, '#ff2a5f');
-    visorGrad.addColorStop(1, '#ffdd00');
-    ctx.fillStyle = visorGrad;
-    
-    ctx.beginPath();
-    ctx.moveTo(6, -5);
-    ctx.lineTo(16, -2);
-    ctx.lineTo(14, 3);
-    ctx.lineTo(4, 2);
-    ctx.closePath();
-    ctx.fill();
-
-    // Double-jointed cyber wings (animated)
-    ctx.shadowColor = '#00f0ff';
     ctx.save();
-    ctx.translate(-4, -1);
-    ctx.rotate(this.wingAngle);
+    ctx.scale(1.35, 1.35);
 
-    // Wing segment 1: Inner wing bone
-    const wingGrad1 = ctx.createLinearGradient(0, 0, -6, -20);
-    wingGrad1.addColorStop(0, '#0088ff');
-    wingGrad1.addColorStop(1, '#ffffff');
-    ctx.fillStyle = wingGrad1;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-
+    const bodyGrad = ctx.createLinearGradient(-24, -10, 22, 12);
+    bodyGrad.addColorStop(0, '#143e55');
+    bodyGrad.addColorStop(0.52, '#278b9b');
+    bodyGrad.addColorStop(0.76, '#d7e4dc');
+    bodyGrad.addColorStop(1, '#8e6346');
+    ctx.fillStyle = bodyGrad;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-10, -18);
-    ctx.lineTo(-2, -18);
-    ctx.lineTo(4, 0);
+    ctx.moveTo(-20, -8);
+    ctx.quadraticCurveTo(-4, -17, 8, -8);
+    ctx.lineTo(23, -2);
+    ctx.lineTo(9, 3);
+    ctx.quadraticCurveTo(-3, 11, -18, 6);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
-    // Wing segment 2: Outer wing tip (bends more!)
-    ctx.translate(-6, -18);
-    ctx.rotate(this.wingAngle * 0.4); // additional bending rotation
-
-    const wingGrad2 = ctx.createLinearGradient(0, 0, 4, -16);
-    wingGrad2.addColorStop(0, '#ffffff');
-    wingGrad2.addColorStop(1, 'rgba(0, 240, 255, 0.2)');
-    ctx.fillStyle = wingGrad2;
-
+    ctx.fillStyle = '#d7a950';
     ctx.beginPath();
-    ctx.moveTo(-4, 0);
-    ctx.lineTo(4, -16);
-    ctx.lineTo(10, -16);
-    ctx.lineTo(4, 0);
+    ctx.moveTo(15, -4);
+    ctx.lineTo(31, -1);
+    ctx.lineTo(15, 2);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
+
+    ctx.fillStyle = '#f2eee2';
+    ctx.beginPath();
+    ctx.ellipse(6, -7, 7, 3.2, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#bd7650';
+    ctx.beginPath();
+    ctx.ellipse(-6, 4, 12, 3.2, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(-5, -2);
+    ctx.rotate(this.wingAngle * 0.8);
+    const wingGrad = ctx.createLinearGradient(-4, -20, 7, 7);
+    wingGrad.addColorStop(0, '#173f55');
+    wingGrad.addColorStop(0.5, '#22899a');
+    wingGrad.addColorStop(1, '#d99f55');
+    ctx.fillStyle = wingGrad;
+    ctx.beginPath();
+    ctx.moveTo(-6, 4);
+    ctx.quadraticCurveTo(-2, -11, 6, -21);
+    ctx.quadraticCurveTo(13, -5, 5, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = '#101b20';
+    ctx.beginPath();
+    ctx.arc(9, -8, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isThrusting) {
+      ctx.fillStyle = 'rgba(248, 224, 172, 0.75)';
+      ctx.beginPath();
+      ctx.ellipse(-23, 2, 5 + Math.sin(this.glowTimer * 2), 1.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.restore();
     ctx.restore();
   }
 }
 
+function createCanvasAsset(width, height, draw) {
+  const asset = document.createElement('canvas');
+  asset.width = width;
+  asset.height = height;
+  draw(asset.getContext('2d'), width, height);
+  return asset;
+}
+
+function createCoastalAssets() {
+  const tileWidth = 900;
+  const clouds = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
+    const cloudGroups = [
+      [75, 190, 135, 32], [300, 135, 170, 35], [575, 225, 175, 42],
+      [820, 155, 150, 34], [160, 340, 115, 22], [450, 300, 145, 28],
+      [715, 365, 130, 24]
+    ];
+    cloudGroups.forEach(([x, y, radiusX, radiusY], index) => {
+      ctx.save();
+      ctx.globalAlpha = index % 2 === 0 ? 0.3 : 0.2;
+      ctx.filter = 'blur(12px)';
+      const shade = ctx.createLinearGradient(0, y - radiusY, 0, y + radiusY);
+      shade.addColorStop(0, 'rgba(255,244,220,0.72)');
+      shade.addColorStop(0.65, 'rgba(233,211,183,0.62)');
+      shade.addColorStop(1, 'rgba(166,151,143,0)');
+      ctx.fillStyle = shade;
+      ctx.beginPath();
+      ctx.ellipse(x, y, radiusX, radiusY, 0, 0, Math.PI * 2);
+      ctx.ellipse(x - radiusX * 0.35, y + 4, radiusX * 0.5, radiusY * 0.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + radiusX * 0.3, y - 5, radiusX * 0.52, radiusY * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    ctx.save();
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = 'rgba(255,247,229,0.7)';
+    for (let x = 0; x < width; x += 95) {
+      ctx.fillRect(x, 415 + (x % 3) * 7, 42, 1);
+    }
+    ctx.restore();
+  });
+
+  const ocean = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width, height) => {
+    const horizon = 405;
+    const water = ctx.createLinearGradient(0, horizon, 0, height);
+    water.addColorStop(0, 'rgba(92,139,145,0.32)');
+    water.addColorStop(0.3, 'rgba(44,103,114,0.56)');
+    water.addColorStop(1, 'rgba(23,65,73,0.82)');
+    ctx.fillStyle = water;
+    ctx.fillRect(0, horizon, width, height - horizon);
+
+    const haze = ctx.createLinearGradient(0, horizon - 45, 0, horizon + 65);
+    haze.addColorStop(0, 'rgba(255,224,184,0)');
+    haze.addColorStop(0.52, 'rgba(255,223,181,0.32)');
+    haze.addColorStop(1, 'rgba(255,224,184,0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, horizon - 45, width, 110);
+
+    for (let row = 0; row < 38; row++) {
+      const y = horizon + 22 + row * 9;
+      const start = (row * 73) % width;
+      ctx.strokeStyle = row % 4 === 0
+        ? 'rgba(245,219,177,0.13)'
+        : 'rgba(179,208,198,0.075)';
+      ctx.lineWidth = row % 5 === 0 ? 1.5 : 1;
+      ctx.beginPath();
+      for (let x = -width; x <= width * 2; x += 90) {
+        const waveX = x + start;
+        ctx.moveTo(waveX, y + Math.sin((x + row) * 0.02) * 2);
+        ctx.lineTo(waveX + 34 + (row % 3) * 12, y + Math.sin((x + row) * 0.02) * 2);
+      }
+      ctx.stroke();
+    }
+  });
+
+  const distantCliffs = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
+    const ridge = [
+      [0, 592], [65, 557], [142, 575], [230, 510], [316, 548], [390, 526],
+      [470, 570], [555, 500], [640, 535], [715, 515], [805, 564], [900, 520]
+    ];
+    const cliff = ctx.createLinearGradient(0, 485, 0, 710);
+    cliff.addColorStop(0, '#566965');
+    cliff.addColorStop(0.45, '#354b49');
+    cliff.addColorStop(1, '#283d3b');
+    ctx.fillStyle = cliff;
+    ctx.beginPath();
+    ctx.moveTo(0, 710);
+    ridge.forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.lineTo(width, 710);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(218,194,156,0.19)';
+    ctx.lineWidth = 3;
+    for (let i = 1; i < ridge.length - 1; i++) {
+      const [x, y] = ridge[i];
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 24, y + 30);
+      ctx.lineTo(x + 42, y + 52);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = 'rgba(202,194,164,0.25)';
+    for (let x = 48; x < width; x += 128) {
+      ctx.beginPath();
+      ctx.ellipse(x, 650 + (x % 4) * 4, 38, 9, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  const foregroundCliffs = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
+    const foreground = ctx.createLinearGradient(0, 575, 0, 725);
+    foreground.addColorStop(0, 'rgba(105,98,76,0.72)');
+    foreground.addColorStop(0.4, 'rgba(76,80,65,0.93)');
+    foreground.addColorStop(1, '#38433a');
+    ctx.fillStyle = foreground;
+    ctx.beginPath();
+    ctx.moveTo(0, 710);
+    ctx.lineTo(0, 646);
+    ctx.lineTo(90, 620);
+    ctx.lineTo(160, 661);
+    ctx.lineTo(260, 612);
+    ctx.lineTo(350, 652);
+    ctx.lineTo(460, 624);
+    ctx.lineTo(560, 663);
+    ctx.lineTo(670, 615);
+    ctx.lineTo(770, 650);
+    ctx.lineTo(width, 620);
+    ctx.lineTo(width, 710);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(208,190,150,0.35)';
+    for (let i = 0; i < 80; i++) {
+      const x = (i * 137) % width;
+      const y = 665 + ((i * 29) % 42);
+      const size = 1 + (i % 4);
+      ctx.fillRect(x, y, size * 2, size);
+    }
+  });
+
+  const stone = createCanvasAsset(96, 160, (ctx, width, height) => {
+    const texture = ctx.createLinearGradient(0, 0, width, 0);
+    texture.addColorStop(0, '#625f55');
+    texture.addColorStop(0.12, '#a89a7e');
+    texture.addColorStop(0.38, '#c2b398');
+    texture.addColorStop(0.7, '#887e6b');
+    texture.addColorStop(1, '#514f48');
+    ctx.fillStyle = texture;
+    ctx.fillRect(0, 0, width, height);
+
+    let seed = 8147;
+    const random = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 190; i++) {
+      const x = random() * width;
+      const y = random() * height;
+      const light = random() > 0.48;
+      ctx.fillStyle = light ? 'rgba(239,224,194,0.12)' : 'rgba(37,39,34,0.16)';
+      ctx.fillRect(x, y, 1 + random() * 8, 1 + random() * 3);
+    }
+
+    ctx.strokeStyle = 'rgba(50,49,43,0.3)';
+    ctx.lineWidth = 1;
+    [[19, 24, 26, 51, 21, 68], [67, 8, 60, 31, 74, 47], [38, 93, 46, 111, 35, 136]].forEach(points => {
+      ctx.beginPath();
+      ctx.moveTo(points[0], points[1]);
+      ctx.lineTo(points[2], points[3]);
+      ctx.lineTo(points[4], points[5]);
+      ctx.stroke();
+    });
+  });
+
+  return { clouds, ocean, distantCliffs, foregroundCliffs, stone };
+}
+
 class Obstacle {
-  constructor(x, gapY, gapHeight) {
+  constructor(x, gapY, gapHeight, stoneTexture, coastalImages) {
     this.x = x;
     this.gapY = gapY;
     this.gapHeight = gapHeight;
     this.width = 75;
     this.passed = false;
-    this.glowTimer = 0;
+    this.stoneTexture = stoneTexture;
+    this.coastalImages = coastalImages;
   }
 
   update(dt, speed) {
     this.x -= speed * dt;
-    this.glowTimer += 0.05 * dt;
   }
 
-  draw(ctx, birdX) {
+  draw(ctx) {
     ctx.save();
 
-    // Pulse neon border intensity
-    const pulse = 10 + Math.sin(this.glowTimer) * 4;
-    ctx.shadowBlur = pulse;
-
-    // Shift border color cycle
-    const colorVal = Math.sin(this.glowTimer * 0.4);
-    const strokeColor = colorVal > 0 
-      ? `rgba(0, 240, 255, ${0.85 + Math.abs(colorVal) * 0.15})`
-      : `rgba(255, 42, 95, ${0.85 + Math.abs(colorVal) * 0.15})`;
-
-    // Draw Top Pipe
-    this._drawPillar(ctx, this.x, 0, this.width, this.gapY, true, strokeColor);
-
-    // Draw Bottom Pipe
+    this._drawPillar(ctx, this.x, 0, this.width, this.gapY, true);
     const bottomHeight = V_HEIGHT - GROUND_HEIGHT - (this.gapY + this.gapHeight);
-    this._drawPillar(ctx, this.x, this.gapY + this.gapHeight, this.width, bottomHeight, false, strokeColor);
-
-    // Draw deactivating laser barrier in the gap
-    this._drawLaserBarrier(ctx, birdX);
+    this._drawPillar(ctx, this.x, this.gapY + this.gapHeight, this.width, bottomHeight, false);
 
     ctx.restore();
   }
 
-  _drawPillar(ctx, x, y, width, height, isTop, strokeColor) {
-    // Dark core fill to stand out
-    ctx.fillStyle = '#0a0514';
-    ctx.fillRect(x, y, width, height);
+  _drawPillar(ctx, x, y, width, height, isTop) {
+    if (height <= 0) return;
 
-    ctx.strokeStyle = strokeColor;
-    ctx.shadowColor = strokeColor;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(x, y, width, height);
-
-    // Internal scanner wires
-    ctx.save();
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.08)';
-    ctx.lineWidth = 1;
-    ctx.shadowBlur = 0;
-    for (let py = y + 12; py < y + height; py += 16) {
-      ctx.beginPath();
-      ctx.moveTo(x + 4, py);
-      ctx.lineTo(x + width - 4, py);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Cap rim
-    const capHeight = 22;
-    const capExtraWidth = 6;
-    const capX = x - capExtraWidth / 2;
+    const capHeight = Math.min(24, height);
+    const capWidth = width + 10;
+    const capX = x - 5;
     const capY = isTop ? y + height - capHeight : y;
 
-    ctx.fillStyle = '#0a0514';
-    ctx.fillRect(capX, capY, width + capExtraWidth, capHeight);
-
-    ctx.strokeStyle = strokeColor;
-    ctx.shadowColor = strokeColor;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(capX, capY, width + capExtraWidth, capHeight);
-
-    // Center core light
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = 8;
-    ctx.fillRect(capX + 12, capY + capHeight / 2 - 2, width + capExtraWidth - 24, 4);
-  }
-
-  _drawLaserBarrier(ctx, birdX) {
-    const dist = this.x - birdX;
-    let alpha = 0;
-    if (dist > 0) {
-      // Fade out from 0.35 down to 0 as bird approaches (from 240px away down to 70px away)
-      alpha = Math.max(0, Math.min(0.35, (dist - 70) / 170));
-    }
-
-    if (alpha <= 0) return;
-
     ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.shadowBlur = 8;
-    ctx.shadowColor = '#ff2a5f';
-    ctx.strokeStyle = '#ff2a5f';
-    ctx.lineWidth = 2;
+    ctx.shadowColor = 'rgba(28,32,29,0.38)';
+    ctx.shadowBlur = 11;
+    ctx.shadowOffsetX = 4;
+    ctx.fillStyle = '#847a68';
+    ctx.fillRect(x, y, width, height);
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+    const stoneAsset = this.coastalImages.pillarSurface;
+    if (stoneAsset.state === 'ready') {
+      for (let py = y; py < y + height; py += 150) {
+        ctx.drawImage(stoneAsset.image, x, py, width, Math.min(150, y + height - py));
+      }
+    } else {
+      for (let py = y; py < y + height; py += 160) {
+        ctx.drawImage(this.stoneTexture, x, py, width, Math.min(160, y + height - py));
+      }
+    }
+    ctx.fillStyle = 'rgba(238,220,183,0.23)';
+    ctx.fillRect(x + 5, y, 3, height);
+    ctx.fillStyle = 'rgba(35,38,34,0.24)';
+    ctx.fillRect(x + width - 7, y, 7, height);
+    ctx.restore();
 
-    // Draw horizontal laser grid lines inside the gap
-    const startY = this.gapY + 8;
-    const endY = this.gapY + this.gapHeight - 8;
-    for (let ly = startY; ly <= endY; ly += 14) {
-      ctx.beginPath();
-      ctx.moveTo(this.x + 8, ly);
-      ctx.lineTo(this.x + this.width - 8, ly);
-      ctx.stroke();
+    const capAsset = this.coastalImages.pillarCaps;
+    if (capAsset.state === 'ready') {
+      ctx.drawImage(
+        capAsset.image,
+        isTop ? 0 : 512,
+        0,
+        512,
+        144,
+        capX,
+        capY,
+        capWidth,
+        capHeight
+      );
+      return;
     }
 
-    // Small pulsing indicator dot in middle
-    ctx.fillStyle = '#ff2a5f';
-    ctx.beginPath();
-    ctx.arc(this.x + this.width / 2, this.gapY + this.gapHeight / 2, 4 + Math.sin(this.glowTimer * 2) * 2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
+    const capGradient = ctx.createLinearGradient(capX, capY, capX + capWidth, capY + capHeight);
+    capGradient.addColorStop(0, '#716957');
+    capGradient.addColorStop(0.25, '#b8aa8d');
+    capGradient.addColorStop(0.72, '#998b72');
+    capGradient.addColorStop(1, '#58574e');
+    ctx.fillStyle = capGradient;
+    ctx.fillRect(capX, capY, capWidth, capHeight);
+    ctx.fillStyle = 'rgba(244,224,186,0.42)';
+    ctx.fillRect(capX + 3, capY + (isTop ? capHeight - 5 : 2), capWidth - 6, 3);
+    ctx.fillStyle = 'rgba(43,44,39,0.28)';
+    ctx.fillRect(capX, isTop ? capY + capHeight - 2 : capY + capHeight - 3, capWidth, 3);
+    ctx.strokeStyle = 'rgba(47,48,42,0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(capX + 0.5, capY + 0.5, capWidth - 1, capHeight - 1);
   }
 
   collidesWith(bird) {
@@ -515,6 +767,7 @@ class Obstacle {
 
     return false;
   }
+
 }
 
 // --- Main Game Class ---
@@ -522,6 +775,7 @@ class GameEngine {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
     this.ctx = this.canvas.getContext('2d');
+    loadKingfisherSprite();
     
     // UI Elements
     this.startScreen = document.getElementById('start-screen');
@@ -546,7 +800,6 @@ class GameEngine {
     this.startPilotNameText = document.getElementById('start-pilot-name');
     this.startPilotBestText = document.getElementById('start-pilot-best');
     this.startGlobalBestText = document.getElementById('start-global-best');
-
     // Pilot Badge Game Over Screen
     this.goPilotNameText = document.getElementById('go-pilot-name');
     this.goPilotBestText = document.getElementById('go-pilot-best');
@@ -653,18 +906,17 @@ class GameEngine {
     // Game Feel Effects
     this.shakeTimer = 0;
     this.floatingTexts = [];
-    this.energyGlows = []; // Gates cleared animation
     this.foregroundDust = [];
     this.gameOverTime = 0;
 
-    // Initialize Foreground Dust
-    for (let i = 0; i < 12; i++) {
+    // Initialize airborne sea mist and sunlit dust.
+    for (let i = 0; i < 24; i++) {
       this.foregroundDust.push({
         x: Math.random() * V_WIDTH,
         y: Math.random() * (V_HEIGHT - GROUND_HEIGHT),
         vx: -1.5 - Math.random() * 2,
         size: 1 + Math.random() * 3,
-        color: Math.random() > 0.5 ? 'rgba(0, 240, 255, 0.22)' : 'rgba(255, 42, 95, 0.22)'
+        color: Math.random() > 0.5 ? 'rgba(255, 240, 210, 0.3)' : 'rgba(218, 227, 213, 0.22)'
       });
     }
 
@@ -685,6 +937,8 @@ class GameEngine {
       window.visualViewport.addEventListener('resize', this.handleViewportChange, { passive: true });
     }
     this.handleViewportChange();
+    this.coastalAssets = createCoastalAssets();
+    this.coastalImages = createCoastalImageRegistry();
     this.initBackground();
     this.initEventListeners();
     this.updateLeaderboard();
@@ -709,128 +963,128 @@ class GameEngine {
     const width = viewport ? viewport.width : window.innerWidth;
     const height = viewport ? viewport.height : window.innerHeight;
     const bodyStyle = window.getComputedStyle(document.body);
-    const safeWidth = Math.max(0, width - parseFloat(bodyStyle.paddingLeft) - parseFloat(bodyStyle.paddingRight));
-    const safeHeight = Math.max(0, height - parseFloat(bodyStyle.paddingTop) - parseFloat(bodyStyle.paddingBottom));
+    const safeWidth = Math.max(1, width - parseFloat(bodyStyle.paddingLeft) - parseFloat(bodyStyle.paddingRight));
+    const safeHeight = Math.max(1, height - parseFloat(bodyStyle.paddingTop) - parseFloat(bodyStyle.paddingBottom));
     const rootStyle = document.documentElement.style;
     const appHeight = `${height}px`;
-    const gameMaxWidth = `${Math.min(480, safeWidth, safeHeight * V_WIDTH / V_HEIGHT)}px`;
+    const nextWorldWidth = safeWidth * V_HEIGHT / safeHeight;
+    const horizontalShift = this.bird ? nextWorldWidth * 120 / BASE_WORLD_WIDTH - this.bird.x : 0;
+
+    V_WIDTH = nextWorldWidth;
 
     if (rootStyle.getPropertyValue('--app-height') !== appHeight) {
       rootStyle.setProperty('--app-height', appHeight);
     }
-    if (rootStyle.getPropertyValue('--game-max-width') !== gameMaxWidth) {
-      rootStyle.setProperty('--game-max-width', gameMaxWidth);
+    if (this.bird && Math.abs(horizontalShift) > 0.01) {
+      this.bird.x += horizontalShift;
+      this.obstacles.forEach(obstacle => { obstacle.x += horizontalShift; });
+      this.particles.forEach(particle => { particle.x += horizontalShift; });
+      this.foregroundDust.forEach(dust => { dust.x += horizontalShift; });
+      this.floatingTexts.forEach(text => { text.x += horizontalShift; });
     }
     this.setupCanvas();
+    if (this.coastalImages) {
+      this.updateCoastalAssetOrientation(V_WIDTH >= V_HEIGHT ? 'landscape' : 'portrait');
+      this.updateBackgroundOrigins();
+    }
   }
 
   initBackground() {
-    // Layer 1: Sky Grid & Synthwave Sun (Extremely Slow)
-    this.parallaxLayers.push(new ParallaxLayer(0.05, (ctx, ox) => {
-      ctx.fillStyle = '#05020c';
-      ctx.fillRect(ox, 0, V_WIDTH, V_HEIGHT);
-      
-      // Draw Outrun Sunset Synthwave Sun
-      const sunY = 320;
-      const sunRadius = 90;
-      ctx.save();
-      const sunGrad = ctx.createLinearGradient(ox + 225, sunY - sunRadius, ox + 225, sunY + sunRadius);
-      sunGrad.addColorStop(0, '#ff7300'); // neon orange top
-      sunGrad.addColorStop(0.4, '#ff2a5f'); // pink mid
-      sunGrad.addColorStop(1, '#05020c'); // blends with bottom sky
-      ctx.fillStyle = sunGrad;
-      ctx.shadowBlur = 35;
-      ctx.shadowColor = '#ff2a5f';
-      
-      ctx.beginPath();
-      ctx.arc(ox + 225, sunY, sunRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    this.assetOrientation = V_WIDTH >= V_HEIGHT ? 'landscape' : 'portrait';
+    const isLandscape = this.assetOrientation === 'landscape';
+    this.cloudLayer = new ParallaxLayer(0.025, this.coastalAssets.clouds, 'clouds', 2000, 800);
+    this.oceanLayer = new ParallaxLayer(0.035, this.coastalAssets.ocean, 'oceanBase', 2000, 500, 500);
+    this.waveLayer = new ParallaxLayer(0.045, null, 'oceanWaves', 2000, 500, 500);
+    this.cliffLayer = new ParallaxLayer(
+      0.12,
+      this.coastalAssets.distantCliffs,
+      `cliffs${isLandscape ? 'Landscape' : 'Portrait'}`,
+      isLandscape ? 2000 : 600,
+      800
+    );
+    this.rockLayer = new ParallaxLayer(
+      0.32,
+      this.coastalAssets.foregroundCliffs,
+      `rocks${isLandscape ? 'Landscape' : 'Portrait'}`,
+      isLandscape ? 2000 : 600,
+      400,
+      520
+    );
+    this.vegetationLayer = new ParallaxLayer(0.34, null, 'vegetation', 1600, 400, 400);
+    this.parallaxLayers = [
+      this.cloudLayer,
+      this.oceanLayer,
+      this.waveLayer,
+      this.cliffLayer,
+      this.rockLayer,
+      this.vegetationLayer
+    ];
+    this.updateBackgroundOrigins();
+    this.loadCoastalAssetPack();
+  }
 
-      // Sun slicing bars matching sunset scanlines
-      ctx.fillStyle = '#05020c';
-      for (let ly = sunY - sunRadius + 10; ly < sunY + sunRadius + 10; ly += 9) {
-        const sliceHeight = Math.max(1.8, Math.min(5.5, (ly - (sunY - sunRadius)) / 25));
-        ctx.fillRect(ox + 225 - sunRadius - 15, ly, sunRadius * 2 + 30, sliceHeight);
-      }
-      
-      // Draw grid scanning lines for retro aesthetic
-      ctx.strokeStyle = 'rgba(255, 42, 95, 0.035)';
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < V_WIDTH; gx += 40) {
-        ctx.beginPath();
-        ctx.moveTo(ox + gx, 0);
-        ctx.lineTo(ox + gx, V_HEIGHT);
-        ctx.stroke();
-      }
+  updateBackgroundOrigins() {
+    this.parallaxLayers.forEach(layer => layer.setOrigin((V_WIDTH - layer.width) / 2));
+  }
 
-      // Procedural neon stars
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-      ctx.beginPath();
-      const starOffsets = [
-        [30, 80], [120, 150], [280, 70], [380, 190], [80, 240], 
-        [220, 210], [340, 270], [160, 420], [290, 480], [50, 520]
-      ];
-      starOffsets.forEach(pos => {
-        ctx.arc(ox + pos[0], pos[1], 1.5, 0, Math.PI * 2);
-      });
-      ctx.fill();
-    }));
+  loadCoastalAssetPack() {
+    const suffix = this.assetOrientation === 'landscape' ? 'Landscape' : 'Portrait';
+    [
+      `sky${suffix}`,
+      'clouds',
+      `cliffs${suffix}`,
+      'lighthouse',
+      'oceanBase',
+      'oceanWaves',
+      `rocks${suffix}`,
+      'vegetation',
+      'pillarSurface',
+      'pillarCaps'
+    ].forEach(key => loadCoastalImage(this.coastalImages[key]));
+  }
 
-    // Layer 2: Cyber Distant Pyramids (Medium speed)
-    this.parallaxLayers.push(new ParallaxLayer(0.18, (ctx, ox) => {
-      ctx.fillStyle = 'rgba(22, 11, 42, 0.7)';
-      ctx.beginPath();
-      ctx.moveTo(ox, V_HEIGHT - GROUND_HEIGHT);
-      
-      // Cyber pyramids silhouettes
-      ctx.lineTo(ox + 80, V_HEIGHT - GROUND_HEIGHT - 130);
-      ctx.lineTo(ox + 160, V_HEIGHT - GROUND_HEIGHT);
-      ctx.lineTo(ox + 220, V_HEIGHT - GROUND_HEIGHT - 80);
-      ctx.lineTo(ox + 280, V_HEIGHT - GROUND_HEIGHT);
-      ctx.lineTo(ox + 350, V_HEIGHT - GROUND_HEIGHT - 160);
-      ctx.lineTo(ox + 430, V_HEIGHT - GROUND_HEIGHT - 40);
-      ctx.lineTo(ox + V_WIDTH, V_HEIGHT - GROUND_HEIGHT);
-      ctx.closePath();
-      ctx.fill();
+  updateCoastalAssetOrientation(orientation) {
+    if (orientation === this.assetOrientation) return;
 
-      // Cyber pyramids glowing grid outlines
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.3)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(ox + 10, V_HEIGHT - GROUND_HEIGHT - 16);
-      ctx.lineTo(ox + 80, V_HEIGHT - GROUND_HEIGHT - 130);
-      ctx.lineTo(ox + 150, V_HEIGHT - GROUND_HEIGHT - 16);
-      
-      ctx.moveTo(ox + 295, V_HEIGHT - GROUND_HEIGHT - 40);
-      ctx.lineTo(ox + 350, V_HEIGHT - GROUND_HEIGHT - 160);
-      ctx.lineTo(ox + 405, V_HEIGHT - GROUND_HEIGHT - 65);
-      ctx.stroke();
-    }));
+    this.assetOrientation = orientation;
+    Object.values(this.coastalImages).forEach(asset => {
+      if (asset.orientation && asset.orientation !== orientation) releaseCoastalImage(asset);
+    });
 
-    // Layer 3: Closer cyber mountains & fog grids (Faster speed)
-    this.parallaxLayers.push(new ParallaxLayer(0.55, (ctx, ox) => {
-      ctx.fillStyle = 'rgba(38, 15, 66, 0.4)';
-      ctx.beginPath();
-      ctx.moveTo(ox, V_HEIGHT - GROUND_HEIGHT);
-      ctx.lineTo(ox + 100, V_HEIGHT - GROUND_HEIGHT - 70);
-      ctx.lineTo(ox + 180, V_HEIGHT - GROUND_HEIGHT - 45);
-      ctx.lineTo(ox + 250, V_HEIGHT - GROUND_HEIGHT - 90);
-      ctx.lineTo(ox + 330, V_HEIGHT - GROUND_HEIGHT - 35);
-      ctx.lineTo(ox + 400, V_HEIGHT - GROUND_HEIGHT - 80);
-      ctx.lineTo(ox + V_WIDTH, V_HEIGHT - GROUND_HEIGHT);
-      ctx.lineTo(ox + V_WIDTH, V_HEIGHT);
-      ctx.lineTo(ox, V_HEIGHT);
-      ctx.closePath();
-      ctx.fill();
+    const isLandscape = orientation === 'landscape';
+    this.cliffLayer.assetKey = `cliffs${isLandscape ? 'Landscape' : 'Portrait'}`;
+    this.cliffLayer.setWidth(isLandscape ? 2000 : 600);
+    this.rockLayer.assetKey = `rocks${isLandscape ? 'Landscape' : 'Portrait'}`;
+    this.rockLayer.setWidth(isLandscape ? 2000 : 600);
+    this.updateBackgroundOrigins();
+    this.loadCoastalAssetPack();
+  }
 
-      // Draw secondary details like glowing nodes
-      ctx.fillStyle = '#ff2a5f';
-      ctx.beginPath();
-      ctx.arc(ox + 100, V_HEIGHT - GROUND_HEIGHT - 70, 3, 0, Math.PI * 2);
-      ctx.arc(ox + 250, V_HEIGHT - GROUND_HEIGHT - 90, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }));
+  drawEnvironmentLayer(layer) {
+    const asset = this.coastalImages[layer.assetKey];
+    layer.draw(this.ctx, asset && asset.state === 'ready' ? asset.image : layer.fallbackImage);
+  }
+
+  drawLighthouse() {
+    const asset = this.coastalImages.lighthouse;
+    const x = V_WIDTH * 0.72 - 80;
+    const y = 300;
+    if (asset.state === 'ready') {
+      this.ctx.drawImage(asset.image, x, y, 160, 240);
+      return;
+    }
+
+    this.ctx.save();
+    this.ctx.fillStyle = 'rgba(242,229,202,0.86)';
+    this.ctx.fillRect(x + 59, y + 56, 42, 166);
+    this.ctx.fillStyle = '#724b3b';
+    this.ctx.fillRect(x + 53, y + 45, 54, 18);
+    this.ctx.fillStyle = 'rgba(255,230,174,0.7)';
+    this.ctx.fillRect(x + 66, y + 82, 8, 15);
+    this.ctx.fillRect(x + 86, y + 82, 8, 15);
+    this.ctx.fillStyle = '#8d7151';
+    this.ctx.fillRect(x + 48, y + 218, 64, 12);
+    this.ctx.restore();
   }
 
   initEventListeners() {
@@ -860,7 +1114,7 @@ class GameEngine {
           this.particles.push(new Particle(
             this.bird.x - 15,
             this.bird.y,
-            Math.random() > 0.5 ? '#00f0ff' : '#ff2a5f',
+            Math.random() > 0.5 ? 'rgba(255,244,218,0.65)' : 'rgba(212,224,207,0.55)',
             -3.5 - Math.random() * 4,
             (Math.random() - 0.5) * 4,
             2 + Math.random() * 3,
@@ -1088,7 +1342,6 @@ class GameEngine {
     if (this.startPilotNameText) this.startPilotNameText.innerText = this.activePilot;
     if (this.startPilotBestText) this.startPilotBestText.innerText = active ? active.bestScore : 0;
     if (this.startGlobalBestText) this.startGlobalBestText.innerText = globalBest;
-
     if (this.hudPilotNameText) this.hudPilotNameText.innerText = this.activePilot;
     if (this.bestText) this.bestText.innerText = active ? active.bestScore : 0;
 
@@ -1106,7 +1359,6 @@ class GameEngine {
     this.obstacles = [];
     this.particles = [];
     this.floatingTexts = [];
-    this.energyGlows = [];
     this.score = 0;
     
     // Reset difficulty
@@ -1173,18 +1425,30 @@ class GameEngine {
       window.gameAudio.playCollision();
     }
 
-    // Trigger explosive visual debris particle shockwave
+    // Kick up a soft spray of warm stone dust on impact.
     for (let i = 0; i < 40; i++) {
       const angle = Math.random() * Math.PI * 2;
       const speed = 3 + Math.random() * 9;
       this.particles.push(new Particle(
         this.bird.x,
         this.bird.y,
-        i % 3 === 0 ? '#ff2a5f' : (i % 3 === 1 ? '#00f0ff' : '#ffffff'),
+        i % 3 === 0 ? 'rgba(227,204,163,0.9)' : (i % 3 === 1 ? 'rgba(173,184,158,0.8)' : 'rgba(246,229,197,0.9)'),
         Math.cos(angle) * speed,
         Math.sin(angle) * speed,
         3 + Math.random() * 4,
         28 + Math.random() * 22
+      ));
+    }
+    for (let i = 0; i < 6; i++) {
+      this.particles.push(new Particle(
+        this.bird.x,
+        this.bird.y,
+        i % 2 === 0 ? 'rgba(32,85,101,0.9)' : 'rgba(227,204,163,0.9)',
+        (i - 2.5) * 1.4,
+        -3 - (i % 3),
+        3,
+        34,
+        'feather'
       ));
     }
 
@@ -1205,7 +1469,7 @@ class GameEngine {
     } else {
       this.newHighScoreBanner.classList.add('hidden');
       if (this.score === 0 && (active ? active.bestScore : 0) === 0) {
-        this.goComparisonText.innerHTML = "Dodge the laser gates to log flight history.";
+        this.goComparisonText.innerHTML = "Dodge the stone pillars to log flight history.";
       } else {
         const activeBest = active ? active.bestScore : 0;
         const diff = activeBest - this.score;
@@ -1231,8 +1495,14 @@ class GameEngine {
     // Continuous, fair gap scaling based on score
     const gapHeight = Math.max(140, 175 - this.score * 0.85);
 
-    const obstacleX = V_WIDTH + 100;
-    this.obstacles.push(new Obstacle(obstacleX, gapY, gapHeight));
+    const obstacleX = this.bird.x + BASE_WORLD_WIDTH + 100 - 120;
+    this.obstacles.push(new Obstacle(
+      obstacleX,
+      gapY,
+      gapHeight,
+      this.coastalAssets.stone,
+      this.coastalImages
+    ));
   }
 
   // --- Primary Game Loop ---
@@ -1286,15 +1556,6 @@ class GameEngine {
       }
     }
 
-    // Energy gate cleared glows update
-    for (let i = this.energyGlows.length - 1; i >= 0; i--) {
-      const eg = this.energyGlows[i];
-      eg.life -= dt;
-      if (eg.life <= 0) {
-        this.energyGlows.splice(i, 1);
-      }
-    }
-
     if (this.state === STATES.PLAYING) {
       // Smooth dynamic difficulty scaling based on score
       this.gameSpeed = 3.0 + Math.min(2.5, this.score * 0.055);
@@ -1327,7 +1588,7 @@ class GameEngine {
         needSpawn = true;
       } else {
         const lastObstacle = this.obstacles[this.obstacles.length - 1];
-        if (lastObstacle.x < V_WIDTH - this.obstacleSpacing) {
+        if (lastObstacle.x < this.bird.x + BASE_WORLD_WIDTH - 120 - this.obstacleSpacing) {
           needSpawn = true;
         }
       }
@@ -1366,7 +1627,7 @@ class GameEngine {
           // Check for combo/streak milestone every 5 gates cleared
           if (this.score > 0 && this.score % 5 === 0) {
             this.floatingTexts.push({
-              x: V_WIDTH / 2,
+              x: this.bird.x + BASE_WORLD_WIDTH / 2,
               y: 240,
               text: `${this.score} STREAK!`,
               vy: -0.4,
@@ -1377,22 +1638,12 @@ class GameEngine {
             });
           }
 
-          // Push gate surge flash
-          this.energyGlows.push({
-            x: obs.x,
-            y: obs.gapY,
-            w: obs.width,
-            h: obs.gapHeight,
-            life: 12,
-            maxLife: 12
-          });
-
-          // Spawn star sparkles on clear
-          for (let p = 0; p < 8; p++) {
+          // Scatter a few warm flecks of sunlit dust after a clean pass.
+          for (let p = 0; p < 5; p++) {
             this.particles.push(new Particle(
               this.bird.x + 30,
               this.bird.y - 10,
-              '#00f0ff',
+              'rgba(255, 229, 174, 0.9)',
               (Math.random() - 0.5) * 4,
               -1 - Math.random() * 4,
               2 + Math.random() * 2,
@@ -1425,40 +1676,16 @@ class GameEngine {
       this.ctx.translate(dx, dy);
     }
 
-    // Draw Parallax background layers
-    this.parallaxLayers.forEach(layer => layer.draw(this.ctx));
+    this.drawCoastalSky();
+    this.drawEnvironmentLayer(this.cloudLayer);
+    this.drawEnvironmentLayer(this.oceanLayer);
+    this.drawEnvironmentLayer(this.waveLayer);
+    this.drawEnvironmentLayer(this.cliffLayer);
+    this.drawLighthouse();
+    this.drawEnvironmentLayer(this.rockLayer);
+    this.drawEnvironmentLayer(this.vegetationLayer);
 
-    // Draw energy surge flashes
-    this.energyGlows.forEach(eg => {
-      this.ctx.save();
-      const alpha = eg.life / eg.maxLife;
-      this.ctx.globalAlpha = alpha;
-      this.ctx.shadowBlur = 18;
-      this.ctx.shadowColor = '#00f0ff';
-      this.ctx.strokeStyle = '#00f0ff';
-      this.ctx.lineWidth = 4;
-      
-      // Draw flashing top/bottom laser gates
-      this.ctx.beginPath();
-      this.ctx.moveTo(eg.x, eg.y);
-      this.ctx.lineTo(eg.x + eg.w, eg.y);
-      this.ctx.moveTo(eg.x, eg.y + eg.h);
-      this.ctx.lineTo(eg.x + eg.w, eg.y + eg.h);
-      this.ctx.stroke();
-
-      // Middle horizontal beam
-      this.ctx.strokeStyle = '#ffffff';
-      this.ctx.lineWidth = 2;
-      this.ctx.shadowBlur = 8;
-      this.ctx.beginPath();
-      this.ctx.moveTo(eg.x - 15, eg.y + eg.h / 2);
-      this.ctx.lineTo(eg.x + eg.w + 15, eg.y + eg.h / 2);
-      this.ctx.stroke();
-      this.ctx.restore();
-    });
-
-    // Draw Obstacles (laser barrier fades based on bird X)
-    this.obstacles.forEach(obs => obs.draw(this.ctx, this.bird ? this.bird.x : 0));
+    this.obstacles.forEach(obs => obs.draw(this.ctx));
 
     // Draw Particles
     this.particles.forEach(p => p.draw(this.ctx));
@@ -1470,14 +1697,14 @@ class GameEngine {
       this.ctx.textAlign = 'center';
       
       if (ft.isStreak) {
-        this.ctx.fillStyle = '#ff2a5f';
-        this.ctx.shadowBlur = 18;
-        this.ctx.shadowColor = '#00f0ff';
+        this.ctx.fillStyle = '#f4d293';
+        this.ctx.shadowBlur = 12;
+        this.ctx.shadowColor = 'rgba(240,198,130,0.45)';
         this.ctx.font = '900 28px "Orbitron", sans-serif';
       } else {
-        this.ctx.fillStyle = '#ffffff';
-        this.ctx.shadowBlur = 10;
-        this.ctx.shadowColor = '#00f0ff';
+        this.ctx.fillStyle = '#fff4dc';
+        this.ctx.shadowBlur = 8;
+        this.ctx.shadowColor = 'rgba(244,223,185,0.55)';
         this.ctx.font = '900 24px "Orbitron", sans-serif';
       }
       
@@ -1490,37 +1717,71 @@ class GameEngine {
       this.bird.draw(this.ctx);
     }
 
-    // Draw Foreground space dust
+    // Draw drifting sea mist and sunlit dust.
     this.foregroundDust.forEach(dust => {
       this.ctx.save();
       this.ctx.fillStyle = dust.color;
-      this.ctx.shadowBlur = 4;
-      this.ctx.shadowColor = dust.color;
       this.ctx.beginPath();
-      this.ctx.arc(dust.x, dust.y, dust.size, 0, Math.PI * 2);
+      this.ctx.ellipse(dust.x, dust.y, dust.size * 2.2, dust.size * 0.65, -0.12, 0, Math.PI * 2);
       this.ctx.fill();
       this.ctx.restore();
     });
 
-    // Draw Ground with neon grid strip (Cyberpunk runway style)
     this.renderGround();
 
     // Restore screen shake context
     this.ctx.restore();
   }
 
+  drawCoastalSky() {
+    const skyAsset = this.coastalImages[
+      this.assetOrientation === 'landscape' ? 'skyLandscape' : 'skyPortrait'
+    ];
+    const sky = this.ctx.createLinearGradient(0, 0, 0, V_HEIGHT * 0.7);
+    sky.addColorStop(0, '#527d91');
+    sky.addColorStop(0.35, '#d7a982');
+    sky.addColorStop(0.57, '#f4c38f');
+    sky.addColorStop(1, '#9bb7b5');
+    this.ctx.fillStyle = sky;
+    this.ctx.fillRect(0, 0, V_WIDTH, V_HEIGHT);
+
+    if (skyAsset.state === 'ready') {
+      const width = this.assetOrientation === 'landscape' ? 2000 : 600;
+      this.ctx.drawImage(skyAsset.image, (V_WIDTH - width) / 2, 0, width, V_HEIGHT);
+      return;
+    }
+
+    const sunX = V_WIDTH * 0.72;
+    const sunY = 338;
+    const glow = this.ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 210);
+    glow.addColorStop(0, 'rgba(255,231,184,0.56)');
+    glow.addColorStop(0.36, 'rgba(246,199,147,0.22)');
+    glow.addColorStop(1, 'rgba(246,199,147,0)');
+    this.ctx.fillStyle = glow;
+    this.ctx.fillRect(Math.max(0, sunX - 220), sunY - 220, Math.min(V_WIDTH, 440), 440);
+
+    const sunDisc = this.ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, 48);
+    sunDisc.addColorStop(0, 'rgba(255,246,218,0.82)');
+    sunDisc.addColorStop(0.62, 'rgba(255,222,174,0.4)');
+    sunDisc.addColorStop(1, 'rgba(255,222,174,0)');
+    this.ctx.fillStyle = sunDisc;
+    this.ctx.beginPath();
+    this.ctx.arc(sunX, sunY, 48, 0, Math.PI * 2);
+    this.ctx.fill();
+  }
+
   renderGround() {
     const gy = V_HEIGHT - GROUND_HEIGHT;
-    
-    // Solid runway dark background
-    this.ctx.fillStyle = '#0b0617';
+
+    const shore = this.ctx.createLinearGradient(0, gy, 0, V_HEIGHT);
+    shore.addColorStop(0, '#6d6c58');
+    shore.addColorStop(0.18, '#786f5a');
+    shore.addColorStop(1, '#3f4a40');
+    this.ctx.fillStyle = shore;
     this.ctx.fillRect(0, gy, V_WIDTH, GROUND_HEIGHT);
 
-    // Top Neon Cyber Line separating playfield and runway
     this.ctx.save();
-    this.ctx.strokeStyle = '#ff2a5f';
-    this.ctx.shadowBlur = 12;
-    this.ctx.shadowColor = '#ff2a5f';
+    this.ctx.strokeStyle = 'rgba(221,205,163,0.85)';
     this.ctx.lineWidth = 3;
     this.ctx.beginPath();
     this.ctx.moveTo(0, gy);
@@ -1528,21 +1789,13 @@ class GameEngine {
     this.ctx.stroke();
     this.ctx.restore();
 
-    // Secondary cyber runway details inside the ground
-    this.ctx.fillStyle = '#1c0a2f';
-    this.ctx.fillRect(0, gy + 3, V_WIDTH, 4);
-
-    // Diagonal runway hazard marker stripes
-    ctxStripOffset = (ctxStripOffset || 0) + (this.state === STATES.PLAYING ? this.gameSpeed : 0.5);
-    if (ctxStripOffset > 30) ctxStripOffset = 0;
-
     this.ctx.save();
-    this.ctx.strokeStyle = 'rgba(255, 42, 95, 0.15)';
-    this.ctx.lineWidth = 4;
-    for (let sx = -30; sx < V_WIDTH + 30; sx += 30) {
+    this.ctx.strokeStyle = 'rgba(229,211,170,0.24)';
+    this.ctx.lineWidth = 1;
+    for (let sx = 20; sx < V_WIDTH; sx += 58) {
       this.ctx.beginPath();
-      this.ctx.moveTo(sx - ctxStripOffset, gy + 15);
-      this.ctx.lineTo(sx - ctxStripOffset + 15, gy + GROUND_HEIGHT - 15);
+      this.ctx.moveTo(sx, gy + 18);
+      this.ctx.lineTo(sx - 12, gy + GROUND_HEIGHT - 12);
       this.ctx.stroke();
     }
     this.ctx.restore();
@@ -1843,9 +2096,6 @@ class GameEngine {
     return `${months[d.getMonth()]} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 }
-
-// Global offset tracker for scrolling stripes on the ground
-let ctxStripOffset = 0;
 
 // Initialize when DOM is fully prepared
 document.addEventListener('DOMContentLoaded', () => {

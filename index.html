@@ -17,10 +17,8 @@
 </head>
 
 <body>
-  <div id="game-container">
-    <!-- Retro Scanlines Filter -->
-    <div class="retro-scanlines"></div>
-
+  <div id="app-shell">
+    <main id="game-container" aria-label="WingRush game">
     <!-- Gameplay Canvas -->
     <canvas id="game-canvas" tabindex="0" role="img"
       aria-label="WingRush gameplay. Press Space, click, or tap to flap. Press P to pause.">
@@ -167,7 +165,7 @@
         <div class="score-card">
           <div class="score-row">
             <span class="score-label">PILOT</span>
-            <span id="go-pilot-name" class="score-value" style="color: #ff2a5f;">ACE</span>
+            <span id="go-pilot-name" class="score-value">ACE</span>
           </div>
           <div class="score-row">
             <span class="score-label">SCORE</span>
@@ -175,11 +173,11 @@
           </div>
           <div class="score-row">
             <span class="score-label">PILOT BEST</span>
-            <span id="go-pilot-best" class="score-value" style="color: #00f0ff;">0</span>
+            <span id="go-pilot-best" class="score-value">0</span>
           </div>
           <div class="score-row">
             <span class="score-label">RECORD</span>
-            <span id="go-global-best" class="score-value" style="color: #ff7300;">0</span>
+            <span id="go-global-best" class="score-value">0</span>
           </div>
           <div id="new-high-score-banner" class="new-banner hidden">
             <span>NEW FLIGHT RECORD!</span>
@@ -267,6 +265,8 @@
         </button>
       </div>
     </div>
+
+    </main>
   </div>
 
   <!-- Audio Synthesis Script -->
