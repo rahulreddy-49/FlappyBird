@@ -238,8 +238,6 @@ class Particle {
   draw(ctx) {
     ctx.save();
     ctx.globalAlpha = this.alpha;
-    ctx.shadowBlur = this.shape === 'feather' ? 0 : 3;
-    ctx.shadowColor = this.color;
     ctx.fillStyle = this.color;
     if (this.shape === 'feather') {
       ctx.translate(this.x, this.y);
@@ -295,15 +293,15 @@ class ParallaxLayer {
     const startX = this.originX + this.x - this.width;
     let tileIndex = Math.floor((startX - this.originX) / this.width);
     for (let x = startX; x < V_WIDTH; x += this.width, tileIndex++) {
-      ctx.save();
       if (Math.abs(tileIndex % 2) === 1) {
+        ctx.save();
         ctx.translate(x + this.width, 0);
         ctx.scale(-1, 1);
         ctx.drawImage(image, 0, this.y, this.width, this.height);
+        ctx.restore();
       } else {
         ctx.drawImage(image, x, this.y, this.width, this.height);
       }
-      ctx.restore();
     }
   }
 }
@@ -480,183 +478,192 @@ function createCanvasAsset(width, height, draw) {
 
 function createCoastalAssets() {
   const tileWidth = 900;
-  const clouds = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
-    const cloudGroups = [
-      [75, 190, 135, 32], [300, 135, 170, 35], [575, 225, 175, 42],
-      [820, 155, 150, 34], [160, 340, 115, 22], [450, 300, 145, 28],
-      [715, 365, 130, 24]
-    ];
-    cloudGroups.forEach(([x, y, radiusX, radiusY], index) => {
+  const cache = {};
+  const builders = {
+    clouds: () => createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
+      const cloudGroups = [
+        [75, 190, 135, 32], [300, 135, 170, 35], [575, 225, 175, 42],
+        [820, 155, 150, 34], [160, 340, 115, 22], [450, 300, 145, 28],
+        [715, 365, 130, 24]
+      ];
+      cloudGroups.forEach(([x, y, radiusX, radiusY], index) => {
+        ctx.save();
+        ctx.globalAlpha = index % 2 === 0 ? 0.3 : 0.2;
+        ctx.filter = 'blur(12px)';
+        const shade = ctx.createLinearGradient(0, y - radiusY, 0, y + radiusY);
+        shade.addColorStop(0, 'rgba(255,244,220,0.72)');
+        shade.addColorStop(0.65, 'rgba(233,211,183,0.62)');
+        shade.addColorStop(1, 'rgba(166,151,143,0)');
+        ctx.fillStyle = shade;
+        ctx.beginPath();
+        ctx.ellipse(x, y, radiusX, radiusY, 0, 0, Math.PI * 2);
+        ctx.ellipse(x - radiusX * 0.35, y + 4, radiusX * 0.5, radiusY * 0.8, 0, 0, Math.PI * 2);
+        ctx.ellipse(x + radiusX * 0.3, y - 5, radiusX * 0.52, radiusY * 0.9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
       ctx.save();
-      ctx.globalAlpha = index % 2 === 0 ? 0.3 : 0.2;
-      ctx.filter = 'blur(12px)';
-      const shade = ctx.createLinearGradient(0, y - radiusY, 0, y + radiusY);
-      shade.addColorStop(0, 'rgba(255,244,220,0.72)');
-      shade.addColorStop(0.65, 'rgba(233,211,183,0.62)');
-      shade.addColorStop(1, 'rgba(166,151,143,0)');
-      ctx.fillStyle = shade;
-      ctx.beginPath();
-      ctx.ellipse(x, y, radiusX, radiusY, 0, 0, Math.PI * 2);
-      ctx.ellipse(x - radiusX * 0.35, y + 4, radiusX * 0.5, radiusY * 0.8, 0, 0, Math.PI * 2);
-      ctx.ellipse(x + radiusX * 0.3, y - 5, radiusX * 0.52, radiusY * 0.9, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    });
-
-    ctx.save();
-    ctx.globalAlpha = 0.12;
-    ctx.fillStyle = 'rgba(255,247,229,0.7)';
-    for (let x = 0; x < width; x += 95) {
-      ctx.fillRect(x, 415 + (x % 3) * 7, 42, 1);
-    }
-    ctx.restore();
-  });
-
-  const ocean = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width, height) => {
-    const horizon = 405;
-    const water = ctx.createLinearGradient(0, horizon, 0, height);
-    water.addColorStop(0, 'rgba(92,139,145,0.32)');
-    water.addColorStop(0.3, 'rgba(44,103,114,0.56)');
-    water.addColorStop(1, 'rgba(23,65,73,0.82)');
-    ctx.fillStyle = water;
-    ctx.fillRect(0, horizon, width, height - horizon);
-
-    const haze = ctx.createLinearGradient(0, horizon - 45, 0, horizon + 65);
-    haze.addColorStop(0, 'rgba(255,224,184,0)');
-    haze.addColorStop(0.52, 'rgba(255,223,181,0.32)');
-    haze.addColorStop(1, 'rgba(255,224,184,0)');
-    ctx.fillStyle = haze;
-    ctx.fillRect(0, horizon - 45, width, 110);
-
-    for (let row = 0; row < 38; row++) {
-      const y = horizon + 22 + row * 9;
-      const start = (row * 73) % width;
-      ctx.strokeStyle = row % 4 === 0
-        ? 'rgba(245,219,177,0.13)'
-        : 'rgba(179,208,198,0.075)';
-      ctx.lineWidth = row % 5 === 0 ? 1.5 : 1;
-      ctx.beginPath();
-      for (let x = -width; x <= width * 2; x += 90) {
-        const waveX = x + start;
-        ctx.moveTo(waveX, y + Math.sin((x + row) * 0.02) * 2);
-        ctx.lineTo(waveX + 34 + (row % 3) * 12, y + Math.sin((x + row) * 0.02) * 2);
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = 'rgba(255,247,229,0.7)';
+      for (let x = 0; x < width; x += 95) {
+        ctx.fillRect(x, 415 + (x % 3) * 7, 42, 1);
       }
-      ctx.stroke();
-    }
-  });
+      ctx.restore();
+    }),
 
-  const distantCliffs = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
-    const ridge = [
-      [0, 592], [65, 557], [142, 575], [230, 510], [316, 548], [390, 526],
-      [470, 570], [555, 500], [640, 535], [715, 515], [805, 564], [900, 520]
-    ];
-    const cliff = ctx.createLinearGradient(0, 485, 0, 710);
-    cliff.addColorStop(0, '#566965');
-    cliff.addColorStop(0.45, '#354b49');
-    cliff.addColorStop(1, '#283d3b');
-    ctx.fillStyle = cliff;
-    ctx.beginPath();
-    ctx.moveTo(0, 710);
-    ridge.forEach(([x, y]) => ctx.lineTo(x, y));
-    ctx.lineTo(width, 710);
-    ctx.closePath();
-    ctx.fill();
+    ocean: () => createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width, height) => {
+      const horizon = 405;
+      const water = ctx.createLinearGradient(0, horizon, 0, height);
+      water.addColorStop(0, 'rgba(92,139,145,0.32)');
+      water.addColorStop(0.3, 'rgba(44,103,114,0.56)');
+      water.addColorStop(1, 'rgba(23,65,73,0.82)');
+      ctx.fillStyle = water;
+      ctx.fillRect(0, horizon, width, height - horizon);
 
-    ctx.strokeStyle = 'rgba(218,194,156,0.19)';
-    ctx.lineWidth = 3;
-    for (let i = 1; i < ridge.length - 1; i++) {
-      const [x, y] = ridge[i];
+      const haze = ctx.createLinearGradient(0, horizon - 45, 0, horizon + 65);
+      haze.addColorStop(0, 'rgba(255,224,184,0)');
+      haze.addColorStop(0.52, 'rgba(255,223,181,0.32)');
+      haze.addColorStop(1, 'rgba(255,224,184,0)');
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, horizon - 45, width, 110);
+
+      for (let row = 0; row < 38; row++) {
+        const y = horizon + 22 + row * 9;
+        const start = (row * 73) % width;
+        ctx.strokeStyle = row % 4 === 0
+          ? 'rgba(245,219,177,0.13)'
+          : 'rgba(179,208,198,0.075)';
+        ctx.lineWidth = row % 5 === 0 ? 1.5 : 1;
+        ctx.beginPath();
+        for (let x = -width; x <= width * 2; x += 90) {
+          const waveX = x + start;
+          ctx.moveTo(waveX, y + Math.sin((x + row) * 0.02) * 2);
+          ctx.lineTo(waveX + 34 + (row % 3) * 12, y + Math.sin((x + row) * 0.02) * 2);
+        }
+        ctx.stroke();
+      }
+    }),
+
+    distantCliffs: () => createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
+      const ridge = [
+        [0, 592], [65, 557], [142, 575], [230, 510], [316, 548], [390, 526],
+        [470, 570], [555, 500], [640, 535], [715, 515], [805, 564], [900, 520]
+      ];
+      const cliff = ctx.createLinearGradient(0, 485, 0, 710);
+      cliff.addColorStop(0, '#566965');
+      cliff.addColorStop(0.45, '#354b49');
+      cliff.addColorStop(1, '#283d3b');
+      ctx.fillStyle = cliff;
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + 24, y + 30);
-      ctx.lineTo(x + 42, y + 52);
-      ctx.stroke();
-    }
-
-    ctx.fillStyle = 'rgba(202,194,164,0.25)';
-    for (let x = 48; x < width; x += 128) {
-      ctx.beginPath();
-      ctx.ellipse(x, 650 + (x % 4) * 4, 38, 9, -0.08, 0, Math.PI * 2);
+      ctx.moveTo(0, 710);
+      ridge.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.lineTo(width, 710);
+      ctx.closePath();
       ctx.fill();
-    }
-  });
 
-  const foregroundCliffs = createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
-    const foreground = ctx.createLinearGradient(0, 575, 0, 725);
-    foreground.addColorStop(0, 'rgba(105,98,76,0.72)');
-    foreground.addColorStop(0.4, 'rgba(76,80,65,0.93)');
-    foreground.addColorStop(1, '#38433a');
-    ctx.fillStyle = foreground;
-    ctx.beginPath();
-    ctx.moveTo(0, 710);
-    ctx.lineTo(0, 646);
-    ctx.lineTo(90, 620);
-    ctx.lineTo(160, 661);
-    ctx.lineTo(260, 612);
-    ctx.lineTo(350, 652);
-    ctx.lineTo(460, 624);
-    ctx.lineTo(560, 663);
-    ctx.lineTo(670, 615);
-    ctx.lineTo(770, 650);
-    ctx.lineTo(width, 620);
-    ctx.lineTo(width, 710);
-    ctx.closePath();
-    ctx.fill();
+      ctx.strokeStyle = 'rgba(218,194,156,0.19)';
+      ctx.lineWidth = 3;
+      for (let i = 1; i < ridge.length - 1; i++) {
+        const [x, y] = ridge[i];
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 24, y + 30);
+        ctx.lineTo(x + 42, y + 52);
+        ctx.stroke();
+      }
 
-    ctx.fillStyle = 'rgba(208,190,150,0.35)';
-    for (let i = 0; i < 80; i++) {
-      const x = (i * 137) % width;
-      const y = 665 + ((i * 29) % 42);
-      const size = 1 + (i % 4);
-      ctx.fillRect(x, y, size * 2, size);
-    }
-  });
+      ctx.fillStyle = 'rgba(202,194,164,0.25)';
+      for (let x = 48; x < width; x += 128) {
+        ctx.beginPath();
+        ctx.ellipse(x, 650 + (x % 4) * 4, 38, 9, -0.08, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }),
 
-  const stone = createCanvasAsset(96, 160, (ctx, width, height) => {
-    const texture = ctx.createLinearGradient(0, 0, width, 0);
-    texture.addColorStop(0, '#625f55');
-    texture.addColorStop(0.12, '#a89a7e');
-    texture.addColorStop(0.38, '#c2b398');
-    texture.addColorStop(0.7, '#887e6b');
-    texture.addColorStop(1, '#514f48');
-    ctx.fillStyle = texture;
-    ctx.fillRect(0, 0, width, height);
-
-    let seed = 8147;
-    const random = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < 190; i++) {
-      const x = random() * width;
-      const y = random() * height;
-      const light = random() > 0.48;
-      ctx.fillStyle = light ? 'rgba(239,224,194,0.12)' : 'rgba(37,39,34,0.16)';
-      ctx.fillRect(x, y, 1 + random() * 8, 1 + random() * 3);
-    }
-
-    ctx.strokeStyle = 'rgba(50,49,43,0.3)';
-    ctx.lineWidth = 1;
-    [[19, 24, 26, 51, 21, 68], [67, 8, 60, 31, 74, 47], [38, 93, 46, 111, 35, 136]].forEach(points => {
+    foregroundCliffs: () => createCanvasAsset(tileWidth, V_HEIGHT, (ctx, width) => {
+      const foreground = ctx.createLinearGradient(0, 575, 0, 725);
+      foreground.addColorStop(0, 'rgba(105,98,76,0.72)');
+      foreground.addColorStop(0.4, 'rgba(76,80,65,0.93)');
+      foreground.addColorStop(1, '#38433a');
+      ctx.fillStyle = foreground;
       ctx.beginPath();
-      ctx.moveTo(points[0], points[1]);
-      ctx.lineTo(points[2], points[3]);
-      ctx.lineTo(points[4], points[5]);
-      ctx.stroke();
-    });
-  });
+      ctx.moveTo(0, 710);
+      ctx.lineTo(0, 646);
+      ctx.lineTo(90, 620);
+      ctx.lineTo(160, 661);
+      ctx.lineTo(260, 612);
+      ctx.lineTo(350, 652);
+      ctx.lineTo(460, 624);
+      ctx.lineTo(560, 663);
+      ctx.lineTo(670, 615);
+      ctx.lineTo(770, 650);
+      ctx.lineTo(width, 620);
+      ctx.lineTo(width, 710);
+      ctx.closePath();
+      ctx.fill();
 
-  return { clouds, ocean, distantCliffs, foregroundCliffs, stone };
+      ctx.fillStyle = 'rgba(208,190,150,0.35)';
+      for (let i = 0; i < 80; i++) {
+        const x = (i * 137) % width;
+        const y = 665 + ((i * 29) % 42);
+        const size = 1 + (i % 4);
+        ctx.fillRect(x, y, size * 2, size);
+      }
+    }),
+
+    stone: () => createCanvasAsset(96, 160, (ctx, width, height) => {
+      const texture = ctx.createLinearGradient(0, 0, width, 0);
+      texture.addColorStop(0, '#625f55');
+      texture.addColorStop(0.12, '#a89a7e');
+      texture.addColorStop(0.38, '#c2b398');
+      texture.addColorStop(0.7, '#887e6b');
+      texture.addColorStop(1, '#514f48');
+      ctx.fillStyle = texture;
+      ctx.fillRect(0, 0, width, height);
+
+      let seed = 8147;
+      const random = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      for (let i = 0; i < 190; i++) {
+        const x = random() * width;
+        const y = random() * height;
+        const light = random() > 0.48;
+        ctx.fillStyle = light ? 'rgba(239,224,194,0.12)' : 'rgba(37,39,34,0.16)';
+        ctx.fillRect(x, y, 1 + random() * 8, 1 + random() * 3);
+      }
+
+      ctx.strokeStyle = 'rgba(50,49,43,0.3)';
+      ctx.lineWidth = 1;
+      [[19, 24, 26, 51, 21, 68], [67, 8, 60, 31, 74, 47], [38, 93, 46, 111, 35, 136]].forEach(points => {
+        ctx.beginPath();
+        ctx.moveTo(points[0], points[1]);
+        ctx.lineTo(points[2], points[3]);
+        ctx.lineTo(points[4], points[5]);
+        ctx.stroke();
+      });
+    })
+  };
+
+  return {
+    get(key) {
+      if (!builders[key]) return null;
+      if (!cache[key]) cache[key] = builders[key]();
+      return cache[key];
+    }
+  };
 }
 
 class Obstacle {
-  constructor(x, gapY, gapHeight, stoneTexture, coastalImages) {
+  constructor(x, gapY, gapHeight, coastalAssets, coastalImages) {
     this.x = x;
     this.gapY = gapY;
     this.gapHeight = gapHeight;
     this.width = 75;
     this.passed = false;
-    this.stoneTexture = stoneTexture;
+    this.coastalAssets = coastalAssets;
     this.coastalImages = coastalImages;
   }
 
@@ -683,14 +690,10 @@ class Obstacle {
     const capY = isTop ? y + height - capHeight : y;
 
     ctx.save();
-    ctx.shadowColor = 'rgba(28,32,29,0.38)';
-    ctx.shadowBlur = 11;
-    ctx.shadowOffsetX = 4;
+    ctx.fillStyle = 'rgba(28,32,29,0.28)';
+    ctx.fillRect(x + 4, y + 2, width, height);
     ctx.fillStyle = '#847a68';
     ctx.fillRect(x, y, width, height);
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetX = 0;
     ctx.beginPath();
     ctx.rect(x, y, width, height);
     ctx.clip();
@@ -699,9 +702,12 @@ class Obstacle {
       for (let py = y; py < y + height; py += 150) {
         ctx.drawImage(stoneAsset.image, x, py, width, Math.min(150, y + height - py));
       }
-    } else {
-      for (let py = y; py < y + height; py += 160) {
-        ctx.drawImage(this.stoneTexture, x, py, width, Math.min(160, y + height - py));
+    } else if (stoneAsset.state === 'failed') {
+      const stoneFallback = this.coastalAssets.get('stone');
+      if (stoneFallback) {
+        for (let py = y; py < y + height; py += 160) {
+          ctx.drawImage(stoneFallback, x, py, width, Math.min(160, y + height - py));
+        }
       }
     }
     ctx.fillStyle = 'rgba(238,220,183,0.23)';
@@ -992,19 +998,19 @@ class GameEngine {
   initBackground() {
     this.assetOrientation = V_WIDTH >= V_HEIGHT ? 'landscape' : 'portrait';
     const isLandscape = this.assetOrientation === 'landscape';
-    this.cloudLayer = new ParallaxLayer(0.025, this.coastalAssets.clouds, 'clouds', 2000, 800);
-    this.oceanLayer = new ParallaxLayer(0.035, this.coastalAssets.ocean, 'oceanBase', 2000, 500, 500);
+    this.cloudLayer = new ParallaxLayer(0.025, 'clouds', 'clouds', 2000, 800);
+    this.oceanLayer = new ParallaxLayer(0.035, 'ocean', 'oceanBase', 2000, 500, 500);
     this.waveLayer = new ParallaxLayer(0.045, null, 'oceanWaves', 2000, 500, 500);
     this.cliffLayer = new ParallaxLayer(
       0.12,
-      this.coastalAssets.distantCliffs,
+      'distantCliffs',
       `cliffs${isLandscape ? 'Landscape' : 'Portrait'}`,
       isLandscape ? 2000 : 600,
       800
     );
     this.rockLayer = new ParallaxLayer(
       0.32,
-      this.coastalAssets.foregroundCliffs,
+      'foregroundCliffs',
       `rocks${isLandscape ? 'Landscape' : 'Portrait'}`,
       isLandscape ? 2000 : 600,
       400,
@@ -1062,7 +1068,11 @@ class GameEngine {
 
   drawEnvironmentLayer(layer) {
     const asset = this.coastalImages[layer.assetKey];
-    layer.draw(this.ctx, asset && asset.state === 'ready' ? asset.image : layer.fallbackImage);
+    if (asset && asset.state === 'ready') {
+      layer.draw(this.ctx, asset.image);
+    } else if (asset && asset.state === 'failed' && layer.fallbackImage) {
+      layer.draw(this.ctx, this.coastalAssets.get(layer.fallbackImage));
+    }
   }
 
   drawLighthouse() {
@@ -1500,7 +1510,7 @@ class GameEngine {
       obstacleX,
       gapY,
       gapHeight,
-      this.coastalAssets.stone,
+      this.coastalAssets,
       this.coastalImages
     ));
   }
@@ -1718,14 +1728,14 @@ class GameEngine {
     }
 
     // Draw drifting sea mist and sunlit dust.
+    this.ctx.save();
     this.foregroundDust.forEach(dust => {
-      this.ctx.save();
       this.ctx.fillStyle = dust.color;
       this.ctx.beginPath();
       this.ctx.ellipse(dust.x, dust.y, dust.size * 2.2, dust.size * 0.65, -0.12, 0, Math.PI * 2);
       this.ctx.fill();
-      this.ctx.restore();
     });
+    this.ctx.restore();
 
     this.renderGround();
 
