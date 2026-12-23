@@ -1923,8 +1923,7 @@ body {
       max(16px, env(safe-area-inset-right, 0px))
       max(16px, env(safe-area-inset-bottom, 0px))
       max(16px, env(safe-area-inset-left, 0px));
-    background: rgba(27, 38, 39, 0.16);
-    backdrop-filter: blur(3px);
+    background: rgba(18, 28, 30, 0.34);
   }
 
   .glass-panel {
@@ -2091,6 +2090,11 @@ body {
   :focus-visible {
     outline: 2px solid #f0d59b;
     outline-offset: 3px;
+  }
+
+  /* Keep canvas focus indicator for keyboard navigation; suppress only after pointer-initiated PLAY click. */
+  html[data-input-mode="pointer"] #game-canvas:focus-visible {
+    outline: none;
   }
 
   @media (max-width: 480px) {

@@ -86,6 +86,12 @@ function loadCoastalImage(asset) {
       return;
     }
 
+    if (asset.path === '/assets/coastal/pillar-stone-surface.webp') {
+      // Cache a 2x-DPR scaled tile (150x300) for crisp 75x150 pillar draws without resampling 512x1024 every strip.
+      asset.scaledTile = createCanvasAsset(150, 300, (ctx, width, height) => {
+        ctx.drawImage(image, 0, 0, width, height);
+      });
+    }
     asset.state = 'ready';
   };
   image.onerror = () => {
@@ -263,7 +269,7 @@ class Particle {
 }
 
 class ParallaxLayer {
-  constructor(speed, image, assetKey, width, height, y = 0) {
+  constructor(speed, image, assetKey, width, height, y = 0, mirror = true) {
     this.speed = speed;
     this.x = 0;
     this.fallbackImage = image;
@@ -272,6 +278,7 @@ class ParallaxLayer {
     this.height = height;
     this.y = y;
     this.originX = 0;
+    this.mirror = mirror;
   }
 
   update(dt, gameSpeed) {
@@ -293,7 +300,7 @@ class ParallaxLayer {
     const startX = this.originX + this.x - this.width;
     let tileIndex = Math.floor((startX - this.originX) / this.width);
     for (let x = startX; x < V_WIDTH; x += this.width, tileIndex++) {
-      if (Math.abs(tileIndex % 2) === 1) {
+      if (this.mirror && Math.abs(tileIndex % 2) === 1) {
         ctx.save();
         ctx.translate(x + this.width, 0);
         ctx.scale(-1, 1);
@@ -699,8 +706,14 @@ class Obstacle {
     ctx.clip();
     const stoneAsset = this.coastalImages.pillarSurface;
     if (stoneAsset.state === 'ready') {
+      const tile = stoneAsset.scaledTile || stoneAsset.image;
       for (let py = y; py < y + height; py += 150) {
-        ctx.drawImage(stoneAsset.image, x, py, width, Math.min(150, y + height - py));
+        const sliceH = Math.min(150, y + height - py);
+        if (sliceH < 150 && stoneAsset.scaledTile) {
+          ctx.drawImage(tile, 0, 0, tile.width, Math.round(tile.height * (sliceH / 150)), x, py, width, sliceH);
+        } else {
+          ctx.drawImage(tile, x, py, width, sliceH);
+        }
       }
     } else if (stoneAsset.state === 'failed') {
       const stoneFallback = this.coastalAssets.get('stone');
@@ -999,8 +1012,8 @@ class GameEngine {
     this.assetOrientation = V_WIDTH >= V_HEIGHT ? 'landscape' : 'portrait';
     const isLandscape = this.assetOrientation === 'landscape';
     this.cloudLayer = new ParallaxLayer(0.025, 'clouds', 'clouds', 2000, 800);
-    this.oceanLayer = new ParallaxLayer(0.035, 'ocean', 'oceanBase', 2000, 500, 500);
-    this.waveLayer = new ParallaxLayer(0.045, null, 'oceanWaves', 2000, 500, 500);
+    this.oceanLayer = new ParallaxLayer(0.035, 'ocean', 'oceanBase', 2000, 500, 500, false);
+    this.waveLayer = new ParallaxLayer(0.045, null, 'oceanWaves', 2000, 500, 500, false);
     this.cliffLayer = new ParallaxLayer(
       0.12,
       'distantCliffs',
@@ -1014,7 +1027,8 @@ class GameEngine {
       `rocks${isLandscape ? 'Landscape' : 'Portrait'}`,
       isLandscape ? 2000 : 600,
       400,
-      520
+      520,
+      false
     );
     this.vegetationLayer = new ParallaxLayer(0.34, null, 'vegetation', 1600, 400, 400);
     this.parallaxLayers = [
@@ -1098,6 +1112,18 @@ class GameEngine {
   }
 
   initEventListeners() {
+    const setInputMode = (mode) => {
+      if (document.documentElement.dataset.inputMode !== mode) {
+        document.documentElement.dataset.inputMode = mode;
+      }
+    };
+    window.addEventListener('pointerdown', () => setInputMode('pointer'), { passive: true, capture: true });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Tab') {
+        setInputMode('keyboard');
+      }
+    }, { capture: true });
+
     const handleAction = (e) => {
       if (e) {
         if (e.type === 'keydown') {
@@ -1785,10 +1811,19 @@ class GameEngine {
 
     const shore = this.ctx.createLinearGradient(0, gy, 0, V_HEIGHT);
     shore.addColorStop(0, '#6d6c58');
-    shore.addColorStop(0.18, '#786f5a');
-    shore.addColorStop(1, '#3f4a40');
+    shore.addColorStop(0.18, '#746b57');
+    shore.addColorStop(0.55, '#55584a');
+    shore.addColorStop(1, '#3b463c');
     this.ctx.fillStyle = shore;
     this.ctx.fillRect(0, gy, V_WIDTH, GROUND_HEIGHT);
+
+    // Subtle horizontal coastal sandstone strata (replaces repetitive diagonal hatch lines)
+    this.ctx.fillStyle = 'rgba(229,211,170,0.08)';
+    this.ctx.fillRect(0, gy + 14, V_WIDTH, 2);
+    this.ctx.fillStyle = 'rgba(34,39,34,0.16)';
+    this.ctx.fillRect(0, gy + 34, V_WIDTH, 3);
+    this.ctx.fillStyle = 'rgba(229,211,170,0.06)';
+    this.ctx.fillRect(0, gy + 54, V_WIDTH, 2);
 
     this.ctx.save();
     this.ctx.strokeStyle = 'rgba(221,205,163,0.85)';
@@ -1797,17 +1832,6 @@ class GameEngine {
     this.ctx.moveTo(0, gy);
     this.ctx.lineTo(V_WIDTH, gy);
     this.ctx.stroke();
-    this.ctx.restore();
-
-    this.ctx.save();
-    this.ctx.strokeStyle = 'rgba(229,211,170,0.24)';
-    this.ctx.lineWidth = 1;
-    for (let sx = 20; sx < V_WIDTH; sx += 58) {
-      this.ctx.beginPath();
-      this.ctx.moveTo(sx, gy + 18);
-      this.ctx.lineTo(sx - 12, gy + GROUND_HEIGHT - 12);
-      this.ctx.stroke();
-    }
     this.ctx.restore();
   }
 
